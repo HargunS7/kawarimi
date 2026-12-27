@@ -1,23 +1,35 @@
 //! Sends frames to a virtual camera that video-call apps (Zoom, Meet, Discord,
 //! FaceTime) can pick as their camera.
 //!
-//! On macOS this feeds the OBS Studio virtual camera, which must be installed
-//! and turned on once from OBS: a camera of its own would need a paid Apple
-//! developer certificate. On Windows the installer adds Kawarimi's own.
+//! On macOS an app signed with an Apple developer certificate has Kawarimi's
+//! own camera inside. One without it feeds the OBS Studio virtual camera, which
+//! must be installed and turned on once from OBS. On Windows the installer adds
+//! Kawarimi's own.
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;
 
-/// What video-call apps list the camera as.
-pub const CAMERA_NAME: &str = if cfg!(windows) { "Kawarimi Camera" } else { "OBS Virtual Camera" };
+/// What video-call apps list Kawarimi's own camera as.
+pub const CAMERA_NAME: &str = "Kawarimi Camera";
+
+/// The camera extension's identifier on macOS.
+pub const EXTENSION_ID: &str = "io.github.hargunS7.kawarimi.camera";
+
+/// Whether this program is a macOS app with Kawarimi's own camera inside.
+pub fn carries_camera() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join(format!("Library/SystemExtensions/{EXTENSION_ID}.systemextension")))).is_some_and(|p| p.is_dir())
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[cfg_attr(not(windows), error("no virtual camera found: install OBS Studio, then click Start Virtual Camera in OBS once to turn it on"))]
     #[cfg_attr(windows, error("the Kawarimi Camera is not installed: run the Kawarimi installer again"))]
     NotInstalled,
+    #[error("the Kawarimi Camera is not allowed yet, in System Settings")]
+    NotAllowed,
     #[error("another program, or another copy of Kawarimi, is already sending to the camera")]
     InUse,
     #[error("the virtual camera would not start (status {0}); if OBS is sending to it, stop its virtual camera")]

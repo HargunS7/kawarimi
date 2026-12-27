@@ -5,12 +5,8 @@
 
 #[cfg(target_os = "macos")]
 pub fn camera() {
-    use objc2_foundation::NSBundle;
-
-    const ID: &str = "io.github.hargunS7.kawarimi.camera";
-    let inside = NSBundle::mainBundle().bundlePath().to_string();
-    if std::path::Path::new(&inside).join(format!("Contents/Library/SystemExtensions/{ID}.systemextension")).is_dir() {
-        macos::activate(ID);
+    if kawarimi_virtualcam::carries_camera() {
+        macos::activate(kawarimi_virtualcam::EXTENSION_ID);
     }
 }
 

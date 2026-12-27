@@ -92,6 +92,19 @@ fn lit(brightness: f32) -> bool {
     brightness >= DARKEST_TO_LEARN as f32
 }
 
+/// How many times brighter than the first frame the plate learned from a
+/// frame must be for the plate to start over. A camera waking up fades in
+/// from black, and for some frames is bright enough to learn from but too
+/// dark for the person mask to find anyone: the plate then takes the person,
+/// nearly black, for background, and keeps them until they move away.
+const START_OVER: f32 = 1.5;
+
+/// Whether a plate first learned from at brightness `first` is of no use at
+/// brightness `now`.
+fn outgrown(first: Option<f32>, now: f32) -> bool {
+    first.is_some_and(|first| now > first * START_OVER)
+}
+
 /// Plate coverage at which a level hides coarser ones.
 const PLATE_GAIN: f32 = 3.0;
 /// The plate's format: half floats, so slow blending does not band.
@@ -173,6 +186,10 @@ pub struct Compositor {
     next: usize,
     /// Whether the plate learned from the last frame drawn.
     learned: bool,
+    /// How bright the first frame the plate learned from was, and whether
+    /// that was the last frame drawn, in place of what it had learned.
+    first_learned: Option<f32>,
+    started_over: bool,
     /// The last frame's brightness.
     brightness: f32,
     /// Frames with their own mask not learned from because they were dark.
@@ -550,6 +567,8 @@ impl Compositor {
             want_plate: false,
             plate_mapping: None,
             learned: false,
+            first_learned: None,
+            started_over: false,
             brightness: 0.0,
             dark: 0,
         }
@@ -645,6 +664,10 @@ impl Compositor {
         if own && !self.learned {
             self.dark += 1;
         }
+        self.started_over = self.learned && outgrown(self.first_learned, self.brightness);
+        if self.learned && (self.started_over || self.first_learned.is_none()) {
+            self.first_learned = Some(self.brightness);
+        }
         if self.learned {
             for (level, target) in self.plate_levels.iter().enumerate() {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -653,7 +676,10 @@ impl Compositor {
                         view: target,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations {
+                            load: if self.started_over { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load },
+                            store: wgpu::StoreOp::Store,
+                        },
                     })],
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
@@ -837,6 +863,12 @@ impl Compositor {
     /// without its own mask, nor from a black one.
     pub fn learned(&self) -> bool {
         self.learned
+    }
+
+    /// Whether the plate forgot what it had learned at the last frame drawn,
+    /// as the picture has become much brighter since.
+    pub fn started_over(&self) -> bool {
+        self.started_over
     }
 
     /// How many frames with their own mask were not learned from because
@@ -1078,7 +1110,7 @@ fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, camera: &wgpu::Te
 
 #[cfg(test)]
 mod tests {
-    use super::{brightness, half, lit};
+    use super::{brightness, half, lit, outgrown};
     use crate::fill::Grid;
     use kawarimi_camera::Frame;
 
@@ -1098,6 +1130,26 @@ mod tests {
         let mut frame = flat([0, 0, 0, 255]);
         frame.data[..4].copy_from_slice(&[255, 255, 255, 255]);
         assert!(!lit(brightness(&frame)));
+    }
+
+    #[test]
+    fn a_plate_learned_while_the_camera_woke_is_dropped() {
+        // Fading in from black, quickly or slowly, to 145 as in a live test.
+        for rise in [1.02f32, 1.1, 1.45] {
+            let (mut first, mut now) = (None, 8.0f32);
+            while now < 145.0 {
+                if first.is_none() || outgrown(first, now) {
+                    first = Some(now);
+                }
+                now *= rise;
+            }
+            assert!(first.unwrap() > 145.0 / 1.5 / rise, "still holds what it learned at {first:?}, rising by {rise}");
+        }
+        // Flicker, and a hand over the camera, do not lose the background.
+        for now in [100.0, 130.0, 40.0, 100.0, 140.0] {
+            assert!(!outgrown(Some(100.0), now));
+        }
+        assert!(!outgrown(None, 145.0));
     }
 
     #[test]

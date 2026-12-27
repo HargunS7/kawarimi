@@ -1425,7 +1425,12 @@ fn calls_body(ui: &mut Ui, status: &str) {
         say(ui, "The Kawarimi Camera is missing or in use. Run the Kawarimi installer again, or close any other copy of Kawarimi.", 15.0, 500.0, TEXT);
         return;
     }
-    for (i, step) in ["Install OBS Studio, from obsproject.com.", "Open it, press Start Virtual Camera once, then quit it.", "Allow the camera extension if macOS asks."].into_iter().enumerate() {
+    let steps = if kawarimi_virtualcam::carries_camera() {
+        ["Keep Kawarimi in the Applications folder.", "In System Settings, open General, then Login Items & Extensions.", "Under Camera Extensions, turn on Kawarimi Camera."]
+    } else {
+        ["Install OBS Studio, from obsproject.com.", "Open it, press Start Virtual Camera once, then quit it.", "Allow the camera extension if macOS asks."]
+    };
+    for (i, step) in steps.into_iter().enumerate() {
         ui.horizontal_top(|ui| {
             let (number, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
             ui.painter().rect_filled(number, 7.0, PLAIN);

@@ -104,14 +104,17 @@ impl Sink {
         // For testing: KAWARIMI_VIRTUAL_CAMERA_UID names another device.
         let wanted = match std::env::var("KAWARIMI_VIRTUAL_CAMERA_UID") {
             Ok(uid) => vec![uid],
+            // Not OBS's while the user has yet to allow our own: the app
+            // would stay on it afterwards.
+            Err(_) if crate::carries_camera() => vec![OWN_DEVICE_UID.into()],
             Err(_) => vec![OWN_DEVICE_UID.into(), OBS_DEVICE_UID.into()],
         };
         let devices = ids(kCMIOObjectSystemObject, kCMIOHardwarePropertyDevices);
         let device = wanted
             .iter()
             .find_map(|uid| devices.iter().copied().find(|&d| string(d, kCMIODevicePropertyDeviceUID).as_deref() == Some(uid.as_str())))
-            .ok_or(Error::NotInstalled)?;
-        let name = string(device, kCMIOObjectPropertyName).unwrap_or_else(|| "OBS Virtual Camera".into());
+            .ok_or(if crate::carries_camera() { Error::NotAllowed } else { Error::NotInstalled })?;
+        let name = string(device, kCMIOObjectPropertyName).unwrap_or_else(|| "virtual camera".into());
         // The first stream is the camera apps read; the second is the sink.
         let streams = ids(device, kCMIODevicePropertyStreams);
         let &[_, stream] = streams.as_slice() else { return Err(Error::NotInstalled) };
