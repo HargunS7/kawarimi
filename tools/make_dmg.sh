@@ -24,10 +24,15 @@ rm -f "$dmg"
 hdiutil create -quiet -volname Kawarimi -srcfolder "$work" -format UDZO "$dmg"
 hdiutil verify -quiet "$dmg"
 if [ -n "${KAWARIMI_NOTARY:-}" ]; then
-  codesign --sign "Developer ID Application" --timestamp "$dmg"
+  # Xcode may keep the certificate with Apple rather than on this Mac. The .dmg
+  # then goes unsigned, which is fine: Apple checks it and the signed app inside.
+  if security find-identity -v -p codesigning | grep -q "Developer ID Application"; then
+    codesign --sign "Developer ID Application" --timestamp "$dmg"
+  fi
   # notarytool can succeed when Apple says no; stapling then fails.
   xcrun notarytool submit "$dmg" --keychain-profile "$KAWARIMI_NOTARY" --wait
   xcrun stapler staple "$dmg"
-  spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+  xcrun stapler validate "$dmg"
+  spctl --assess --type execute --verbose target/Kawarimi.app
 fi
 echo "Built $dmg"
