@@ -1398,12 +1398,14 @@ name = "kawarimi-app"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "dispatch2",
  "eframe",
  "kawarimi-camera",
  "kawarimi-virtualcam",
  "kawarimi-vision",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "objc2-system-extensions",
  "windows-sys 0.61.2",
  "winresource",
 ]
@@ -2101,6 +2103,17 @@ checksum = "0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc"
 dependencies = [
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "objc2-system-extensions"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a00ca10e1fd778a1dd13d579afb37168422ef4bbb36b6723179c2228f6b8372c"
+dependencies = [
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

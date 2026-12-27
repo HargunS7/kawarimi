@@ -28,6 +28,10 @@ use objc2_core_video::{
 
 use crate::{Error, Result};
 
+/// The UID of Kawarimi's own camera (mac/camera/main.swift), used when the
+/// app's signed build has installed it.
+const OWN_DEVICE_UID: &str = "215FB0E5-BD36-484D-A774-CEC58D7CF99E";
+
 /// The UID OBS Studio's camera extension gives its device.
 const OBS_DEVICE_UID: &str = "7626645E-4425-469E-9D8B-97E0FA59AC75";
 
@@ -98,10 +102,14 @@ unsafe impl Send for Sink {}
 impl Sink {
     pub(crate) fn open(width: u32, height: u32) -> Result<(Sink, String)> {
         // For testing: KAWARIMI_VIRTUAL_CAMERA_UID names another device.
-        let uid = std::env::var("KAWARIMI_VIRTUAL_CAMERA_UID").unwrap_or_else(|_| OBS_DEVICE_UID.into());
-        let device = ids(kCMIOObjectSystemObject, kCMIOHardwarePropertyDevices)
-            .into_iter()
-            .find(|&d| string(d, kCMIODevicePropertyDeviceUID).as_deref() == Some(uid.as_str()))
+        let wanted = match std::env::var("KAWARIMI_VIRTUAL_CAMERA_UID") {
+            Ok(uid) => vec![uid],
+            Err(_) => vec![OWN_DEVICE_UID.into(), OBS_DEVICE_UID.into()],
+        };
+        let devices = ids(kCMIOObjectSystemObject, kCMIOHardwarePropertyDevices);
+        let device = wanted
+            .iter()
+            .find_map(|uid| devices.iter().copied().find(|&d| string(d, kCMIODevicePropertyDeviceUID).as_deref() == Some(uid.as_str())))
             .ok_or(Error::NotInstalled)?;
         let name = string(device, kCMIOObjectPropertyName).unwrap_or_else(|| "OBS Virtual Camera".into());
         // The first stream is the camera apps read; the second is the sink.

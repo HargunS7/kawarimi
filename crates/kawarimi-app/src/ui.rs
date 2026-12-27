@@ -1414,10 +1414,11 @@ fn sheet(ui: &mut Ui, places: &Places, view: &View, options: &mut Options, out: 
 }
 
 /// How other apps get the picture, or the steps to set that up.
-fn calls_body(ui: &mut Ui, on: bool) {
-    if on {
+fn calls_body(ui: &mut Ui, status: &str) {
+    // The camera's name, from: Virtual camera: on, as "NAME"
+    if let Some(name) = status.strip_prefix("Virtual camera: on, as ").map(|n| n.trim_matches('"')) {
         let apps = if cfg!(windows) { "Zoom, Meet or Discord" } else { "Zoom, Meet, Teams or FaceTime" };
-        say(ui, &format!("Other apps can see you. In {apps}, pick the camera called \u{201c}{}\u{201d}.", kawarimi_virtualcam::CAMERA_NAME), 15.0, 500.0, TEXT);
+        say(ui, &format!("Other apps can see you. In {apps}, pick the camera called \u{201c}{name}\u{201d}."), 15.0, 500.0, TEXT);
         return;
     }
     if cfg!(windows) {
@@ -1472,7 +1473,7 @@ fn cards(ui: &mut Ui, places: &Places, view: &View, options: &mut Options, out: 
         let right = window.right() - 14.0 - places.open * places.sheet.width();
         card(ui, "calls", pos2(right - width, window.top() + 64.0), width, |ui| {
             say(ui, if calls { "Calls are connected" } else { "Set up once for calls" }, class.pick(22.0, 18.0, 15.0), 800.0, TEXT);
-            calls_body(ui, calls);
+            calls_body(ui, &view.virtual_camera);
             ui.add_space(6.0);
             if button(ui, "Close", false).clicked() {
                 options.calls_open = false;
@@ -1513,7 +1514,7 @@ fn cards(ui: &mut Ui, places: &Places, view: &View, options: &mut Options, out: 
     } else if !calls && !options.calls_tip_done && !view.virtual_camera.contains("starting") && class != Class::Compact {
         card(ui, "calls tip", at, width, |ui| {
             say(ui, "Set up once for calls", title, 800.0, TEXT);
-            calls_body(ui, false);
+            calls_body(ui, &view.virtual_camera);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if button(ui, "Got it", true).clicked() {

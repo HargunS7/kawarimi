@@ -25,6 +25,7 @@ mod backdrop;
 mod photo;
 mod effects;
 mod fill;
+mod install;
 mod light;
 mod offline;
 mod pipeline;

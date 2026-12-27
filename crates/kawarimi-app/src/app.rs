@@ -108,6 +108,8 @@ impl App {
             });
         }
         let options = cc.storage.and_then(|s| s.get_string(OPTIONS)).map_or_else(Options::default, |text| Options::load(&text));
+        // The camera inside a signed build of the app.
+        crate::install::camera();
         Ok(Self {
             pipeline,
             _responsive: crate::platform::Responsive::begin(),
