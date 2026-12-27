@@ -60,6 +60,7 @@ try {
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw "this needs a 64-bit Intel or AMD PC, not $env:PROCESSOR_ARCHITECTURE" }
     $free = (Get-PSDrive ($env:SystemDrive[0])).Free / 1GB
     Say ("Free disk space: {0:N0} GB" -f $free)
+    Write-Host 'Do not click inside this window: that pauses it. If its title says "Select", press Esc.' -ForegroundColor Yellow
     if ($free -lt 20) { throw 'at least 20 GB of free disk space is needed' }
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         throw 'winget is missing: install "App Installer" from the Microsoft Store, then run this again'
@@ -69,7 +70,9 @@ try {
     Install 'Rustlang.Rustup' ''
     Install 'Python.Python.3.12' ''
     Install 'JRSoftware.InnoSetup' ''
-    Install 'Gyan.FFmpeg' ''
+    # For the whole PC: winget will not install it for one user from an
+    # administrator window.
+    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Install 'Gyan.FFmpeg' '--scope machine' }
     Install 'Microsoft.VisualStudio.2022.BuildTools' '--override "--wait --quiet --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
     foreach ($tool in 'git', 'rustup', 'cargo', 'py', 'ffmpeg') { Need $tool }
 

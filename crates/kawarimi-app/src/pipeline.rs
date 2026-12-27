@@ -798,6 +798,11 @@ fn output_thread(
 
         // Off the frame's path: it has been handed on and timed already.
         // Counted as the plate learned, so a black frame is skipped by both.
+        if compositor.started_over() {
+            println!("background: started over at {:.2} s, the picture is much brighter ({:.0} of 255)", started.elapsed().as_secs_f64(), compositor.brightness());
+            backdrop = Backdrop::new();
+            guess.start_over();
+        }
         if compositor.learned() && let Some(mask) = mask {
             backdrop.learn(mask, aspect);
             let seen = backdrop.seen_behind(mask);
@@ -919,6 +924,14 @@ impl Photo {
 const SAY_GAVE_UP: f64 = 10.0;
 
 impl Guessing {
+    /// Notes that the plate has forgotten what it had learned: the next guess
+    /// is due as soon as it has learned enough again.
+    fn start_over(&mut self) {
+        self.learned = 0;
+        self.all_seen = 0;
+        self.asked = None;
+    }
+
     /// Notes what the plate has seen after a fresh mask.
     fn see(&mut self, seen: Option<f32>) {
         self.learned += 1;

@@ -37,6 +37,8 @@ ffmpeg -hide_banner -loglevel error -y -i crates\kawarimi-vision\tests\data\vict
 $env:KAWARIMI_MUTE = '1'
 $env:KAWARIMI_STILL_TO_CAMERA = '1'
 $run = Start-Process "$app\kawarimi.exe" -ArgumentList '--still', 'shots\still.bmp', '--trigger-at', '14', '--quit-after', '22' -PassThru -RedirectStandardOutput shots\run.log -RedirectStandardError shots\run.err
+# Without its handle, Windows PowerShell forgets the exit code.
+$null = $run.Handle
 Start-Sleep 11
 Read-Camera 'camera-app.png'
 Start-Sleep 6
