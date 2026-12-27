@@ -1,6 +1,8 @@
 //! The app: runs the pipeline and shows it in the window (see ui.rs).
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, TextureId, pos2, vec2};
@@ -57,6 +59,26 @@ pub struct App {
     options: Options,
     timers: Timers,
     started: Instant,
+    /// The window's surface was not set up, because the GPU was in use.
+    surface_failed: Arc<AtomicBool>,
+    surface: Option<egui_wgpu::SurfaceConfig>,
+}
+
+/// Setting up the window's surface (at each change of size) fails if the video
+/// thread gives the GPU work at that moment. wgpu ends the app for any error by
+/// default, so note this one for `ui` to try again, and end for the others.
+fn survive_busy_gpu(device: &wgpu::Device, ctx: egui::Context) -> Arc<AtomicBool> {
+    let failed = Arc::new(AtomicBool::new(false));
+    let noted = failed.clone();
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        let text = error.to_string();
+        if !text.contains("idle before reconfiguring the Surface") {
+            panic!("wgpu error: {text}");
+        }
+        noted.store(true, Ordering::Relaxed);
+        ctx.request_repaint();
+    }));
+    failed
 }
 
 impl App {
@@ -65,6 +87,7 @@ impl App {
         let (art, handles) = crate::ui::art(&cc.egui_ctx);
         let render_state: &egui_wgpu::RenderState = cc.wgpu_render_state.as_ref().ok_or("Kawarimi needs the wgpu renderer")?;
         let device = &render_state.device;
+        let surface_failed = survive_busy_gpu(device, cc.egui_ctx.clone());
         let compositor = Compositor::new(device, &render_state.queue, crate::WIDTH, crate::HEIGHT);
         // The output ring, then the camera's own picture.
         let textures = {
@@ -113,6 +136,8 @@ impl App {
         Ok(Self {
             pipeline,
             _responsive: crate::platform::Responsive::begin(),
+            surface_failed,
+            surface: None,
             textures,
             art,
             _art: handles,
@@ -126,8 +151,25 @@ impl App {
     }
 }
 
+impl App {
+    /// Sets up the window's surface again if that failed. egui only does so for a
+    /// changed configuration, so ask for another one for a frame.
+    fn retry_surface(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let Some(now) = frame.wgpu_surface_config() else { return };
+        let usual = *self.surface.get_or_insert(now);
+        if self.surface_failed.swap(false, Ordering::Relaxed) && now == usual {
+            let latency = if usual.desired_maximum_frame_latency == Some(1) { 2 } else { 1 };
+            frame.set_wgpu_surface_config(egui_wgpu::SurfaceConfig { desired_maximum_frame_latency: Some(latency), ..usual });
+            ctx.request_repaint();
+        } else if now != usual {
+            frame.set_wgpu_surface_config(usual);
+        }
+    }
+}
+
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.retry_surface(ui.ctx(), frame);
         let elapsed = self.started.elapsed().as_secs_f64();
         if self.timers.quit_after.is_some_and(|s| elapsed >= s) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
