@@ -1,0 +1,51 @@
+Kawarimi is free software under the GNU General Public License, version 3 or
+later (see LICENSE). It includes the third-party works below, each under its
+own licence.
+
+
+Machine-learning models (models/)
+
+  palm_detection.onnx, hand_landmarks.onnx, person_segmentation.onnx,
+  face_detection.onnx
+    Google's MediaPipe hand landmarker, selfie segmenter (landscape) and
+    BlazeFace (short range) models, from
+    https://storage.googleapis.com/mediapipe-models.
+    Apache License 2.0 (licenses/Apache-2.0.txt).
+    Modified: converted from TensorFlow Lite to ONNX by
+    tools/convert_models.py.
+
+  inpainting.onnx
+    LaMa, "Resolution-robust Large Mask Inpainting with Fourier
+    Convolutions" by Suvorov et al., https://github.com/advimman/lama, as
+    exported to ONNX at https://huggingface.co/Carve/LaMa-ONNX.
+    Apache License 2.0 (licenses/Apache-2.0.txt).
+    Modified: the graph is simplified for a fixed 512x512 input and the
+    weights are stored as 16-bit floats, by tools/convert_inpainting.py.
+
+  The fist classifier (crates/kawarimi-vision/src/shape_weights.rs) was
+    trained by tools/train_hands.py on points read from photos of the HaGRID
+    dataset by Alexander Kapitanov, Karina Kvanchiani, Alexander Nagaev and
+    others, https://github.com/hukenovs/hagrid. Copyright its authors;
+    provided without warranty under its own attribution and share-alike
+    licence, a variant of CC BY-SA 4.0:
+    https://github.com/hukenovs/hagrid/blob/master/license/en_us.pdf.
+    Modified: resized, and copies turned, shrunk, darkened and blurred. No
+    photo is included in Kawarimi.
+
+
+Test images (crates/kawarimi-vision/tests/data/*.jpg)
+
+  MediaPipe's test images, from https://storage.googleapis.com/mediapipe-assets,
+  published with the MediaPipe project under the Apache License 2.0
+  (licenses/Apache-2.0.txt). The .json and _mask.png files beside them are
+  MediaPipe's results on those images, made by tools/mediapipe_reference.py.
+
+
+Libraries built into the app
+
+  ONNX Runtime 1.31.0, Copyright (c) Microsoft Corporation.
+    MIT License (licenses/onnxruntime-LICENSE.txt), with the notices for
+    the software it includes in licenses/onnxruntime-ThirdPartyNotices.txt.
+
+  The Rust libraries listed in Cargo.lock, each under the licence stated in
+  its own package.

@@ -1,0 +1,19 @@
+[package]
+name = "kawarimi-vision"
+description = "Hand, face and person tracking for Kawarimi, running MediaPipe models through ONNX Runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["coreml"]
+coreml = ["ort/coreml"]
+directml = ["ort/directml"]
+
+[dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-native", "api-31"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+serde_json = "1.0.157"

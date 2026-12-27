@@ -1,0 +1,210 @@
+//! The app: runs the pipeline and shows it in the window (see ui.rs).
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, TextureId, pos2, vec2};
+use eframe::{egui_wgpu, wgpu};
+
+use crate::compositor::{Compositor, RING};
+use crate::effects::{Command, Kind};
+use crate::pipeline::{PhotoAsk, Pipeline, Shown, lock};
+use crate::ui::{Ask, Options, View};
+
+/// Where the window's choices are kept between runs.
+const OPTIONS: &str = "options";
+
+/// Bones between the 21 hand landmarks, for drawing.
+const HAND_BONES: [(usize, usize); 21] = [
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (5, 9), (9, 10), (10, 11), (11, 12),
+    (9, 13), (13, 14), (14, 15), (15, 16),
+    (13, 17), (17, 18), (18, 19), (19, 20),
+    (0, 17),
+];
+
+/// Things the app does on its own, for testing.
+#[derive(Clone, Debug)]
+pub struct Timers {
+    pub quit_after: Option<f64>,
+    pub minimize_at: Option<f64>,
+    /// Seconds after start at which to start or reverse `effect`.
+    pub trigger_at: Vec<f64>,
+    /// Seconds after start at which to ask for the background photo.
+    pub photo_at: Option<f64>,
+    /// Seconds after start at which to start teaching it the hands.
+    pub teach_at: Option<f64>,
+    pub effect: Kind,
+    /// Where to write program frames while an effect runs.
+    pub dump: Option<PathBuf>,
+    pub record: Option<PathBuf>,
+    /// A picture to use in place of the camera.
+    pub still: Option<PathBuf>,
+}
+
+pub struct App {
+    pipeline: Pipeline,
+    _responsive: crate::platform::Responsive,
+    textures: Vec<TextureId>,
+    logo: egui::TextureHandle,
+    options: Options,
+    timers: Timers,
+    started: Instant,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, models: PathBuf, timers: Timers) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        crate::ui::style(&cc.egui_ctx);
+        let logo = crate::ui::logo(&cc.egui_ctx);
+        let render_state: &egui_wgpu::RenderState = cc.wgpu_render_state.as_ref().ok_or("Kawarimi needs the wgpu renderer")?;
+        let device = &render_state.device;
+        let compositor = Compositor::new(device, &render_state.queue, crate::WIDTH, crate::HEIGHT);
+        // The output ring, then the camera's own picture.
+        let textures = {
+            let mut renderer = render_state.renderer.write();
+            compositor.views.iter().chain([&compositor.self_view]).map(|view| renderer.register_native_texture(device, view, wgpu::FilterMode::Linear)).collect()
+        };
+        println!("GPU: {} ({:?})", render_state.adapter.get_info().name, render_state.adapter.get_info().backend);
+        let pipeline = Pipeline::start(compositor, cc.egui_ctx.clone(), models, timers.dump.clone(), timers.record.clone(), timers.still.clone());
+        if !timers.trigger_at.is_empty() {
+            // From a thread, so it works while the window is minimized.
+            let (shared, times, kind) = (pipeline.shared.clone(), timers.trigger_at.clone(), timers.effect);
+            std::thread::spawn(move || {
+                let start = Instant::now();
+                for at in times {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(at).saturating_sub(start.elapsed()));
+                    lock(&shared.commands).push(Command::Toggle(kind));
+                }
+            });
+        }
+        if let Some(at) = timers.photo_at {
+            let shared = pipeline.shared.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs_f64(at));
+                lock(&shared.photo_asks).push(PhotoAsk::Take);
+            });
+        }
+        if let Some(at) = timers.teach_at {
+            let shared = pipeline.shared.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs_f64(at));
+                lock(&shared.teach_asks).push(crate::teach::Ask::Start);
+            });
+        }
+        if let Some(seconds) = timers.quit_after {
+            // A minimized window may not run `ui`, so ask from another thread too.
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs_f64(seconds + 0.5));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            });
+        }
+        let options = cc.storage.and_then(|s| s.get_string(OPTIONS)).map_or_else(Options::default, |text| Options::load(&text));
+        Ok(Self { pipeline, _responsive: crate::platform::Responsive::begin(), textures, logo, options, timers, started: Instant::now() })
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let elapsed = self.started.elapsed().as_secs_f64();
+        if self.timers.quit_after.is_some_and(|s| elapsed >= s) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if self.timers.minimize_at.is_some_and(|s| elapsed >= s) {
+            self.timers.minimize_at = None;
+            println!("minimizing the window at {elapsed:.1} s");
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        let shared = self.pipeline.shared.clone();
+
+        let shown = lock(&shared.shown).clone();
+        let view = View {
+            picture: shown.as_ref().map(|s| self.textures[s.slot]),
+            // Only a camera of the output's size is copied.
+            own: shown.as_ref().filter(|s| s.size == (crate::WIDTH, crate::HEIGHT)).map(|_| self.textures[RING]),
+            logo: self.logo.id(),
+            status: lock(&shared.status).clone(),
+            virtual_camera: lock(&shared.virtual_camera).clone(),
+            summary: lock(&shared.summary).clone(),
+            stage: *lock(&shared.stage),
+            photo: *lock(&shared.photo),
+            seen: *lock(&shared.backdrop),
+            sign: shown.as_ref().zip(*lock(&shared.sign)).map(|(s, sign)| (sign.kind, sign.progress, [sign.at[0] / s.size.0 as f32, sign.at[1] / s.size.1 as f32])),
+            powers: *lock(&shared.powers),
+            sign_seen: lock(&shared.sign_seen).clone(),
+            lesson: *lock(&shared.lesson),
+            learned: *lock(&shared.learned),
+            guessing: shared.guessing.load(std::sync::atomic::Ordering::Relaxed),
+        };
+        let out = crate::ui::window(ui, &view, &mut self.options);
+        for ask in out.asks {
+            match ask {
+                Ask::Effect(kind) if self.timers.trigger_at.is_empty() => lock(&shared.commands).push(Command::Toggle(kind)),
+                // A timed test runs its own plan, which a stray key or click
+                // would turn the other way round.
+                Ask::Effect(kind) => println!("effect: {} ignored at {:.2} s, during a timed test", kind.name(), self.started.elapsed().as_secs_f64()),
+                Ask::Photo(ask) => lock(&shared.photo_asks).push(ask),
+                Ask::Power(power) => lock(&shared.power_asks).push(power),
+                Ask::Teach(ask) => lock(&shared.teach_asks).push(ask),
+            }
+        }
+        // Nor do hand signs start anything during a timed test.
+        let live = self.timers.trigger_at.is_empty();
+        *lock(&shared.sign_settings) = crate::signs::Settings { on: self.options.signs.on && live, ..self.options.signs };
+        *lock(&shared.power_settings) = if live { self.options.powers } else { crate::powers::Settings { on: [false; 4] } };
+        lock(&shared.look).mask_tint = if self.options.mask { 1.0 } else { 0.0 };
+        // Over their own picture while they are gone, else over the preview.
+        // While being taught, to show the hand is seen.
+        let teaching = matches!(view.lesson, crate::teach::Status::Step { .. });
+        if let (true, Some(shown), Some(rect)) = (self.options.landmarks || teaching, &shown, out.own.or(out.picture)) {
+            self.draw_overlay(&ui.painter().with_clip_rect(rect), rect, shown);
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(OPTIONS, self.options.save());
+    }
+
+    fn on_exit(&mut self) {
+        self.pipeline.stop();
+    }
+}
+
+impl App {
+    fn draw_overlay(&self, painter: &egui::Painter, rect: Rect, shown: &Shown) {
+        let Some(vision) = &shown.vision else { return };
+        let (w, h) = (shown.size.0 as f32, shown.size.1 as f32);
+        let to_screen = |x: f32, y: f32| -> Pos2 {
+            let u = if self.options.mirror { 1.0 - x / w } else { x / w };
+            pos2(rect.left() + u * rect.width(), rect.top() + y / h * rect.height())
+        };
+        for face in &vision.faces {
+            let a = to_screen(face.xmin, face.ymin);
+            let b = to_screen(face.xmin + face.width, face.ymin + face.height);
+            painter.rect_stroke(Rect::from_two_pos(a, b), 4.0, Stroke::new(2.0, Color32::from_rgb(255, 200, 40)), egui::StrokeKind::Middle);
+            for p in [face.right_eye, face.left_eye] {
+                painter.circle_filled(to_screen(p.x, p.y), 3.0, Color32::from_rgb(255, 200, 40));
+            }
+        }
+        for hand in &vision.hands {
+            let color = match hand.handedness {
+                kawarimi_vision::Handedness::Left => Color32::from_rgb(80, 170, 255),
+                kawarimi_vision::Handedness::Right => Color32::from_rgb(255, 90, 120),
+            };
+            let pts: Vec<Pos2> = hand.landmarks.iter().map(|l| to_screen(l.x, l.y)).collect();
+            for (a, b) in HAND_BONES {
+                painter.line_segment([pts[a], pts[b]], Stroke::new(2.0, color));
+            }
+            for p in &pts {
+                painter.circle_filled(*p, 3.0, Color32::WHITE);
+            }
+            // What it is taken to be doing.
+            let text = painter.layout_no_wrap(crate::powers::reading(hand).to_owned(), egui::FontId::proportional(14.0), Color32::WHITE);
+            let around = Rect::from_center_size(pts[0] + vec2(0.0, 18.0), text.size() + vec2(14.0, 6.0));
+            painter.rect_filled(around, around.height() / 2.0, Color32::from_black_alpha(180));
+            painter.galley(around.center() - text.size() / 2.0, text, Color32::WHITE);
+        }
+    }
+}

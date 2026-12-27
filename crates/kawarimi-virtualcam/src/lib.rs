@@ -1,0 +1,94 @@
+//! Sends frames to a virtual camera that video-call apps (Zoom, Meet, Discord,
+//! FaceTime) can pick as their camera.
+//!
+//! On macOS this feeds the OBS Studio virtual camera, which must be installed
+//! and turned on once from OBS, until Kawarimi ships a camera of its own.
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(
+        "no virtual camera found: install OBS Studio, then click Start Virtual Camera in OBS once to turn it on"
+    )]
+    NotInstalled,
+    #[error("the virtual camera would not start (status {0}); if OBS is sending to it, stop its virtual camera")]
+    Start(i32),
+    #[error("{call} failed with status {status}")]
+    Os { call: &'static str, status: i32 },
+    #[error("frame has {got} bytes, needs at least {want}")]
+    BadFrame { got: usize, want: usize },
+    #[error("virtual cameras are not supported on this system yet")]
+    Unsupported,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Frames handed over, and frames dropped because the camera had not taken the
+/// previous one yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub sent: u64,
+    pub dropped: u64,
+}
+
+/// A running virtual camera. It stops showing our frames when dropped.
+pub struct VirtualCamera {
+    #[cfg(target_os = "macos")]
+    inner: macos::Sink,
+    width: u32,
+    height: u32,
+    name: String,
+    counts: Counts,
+}
+
+impl VirtualCamera {
+    /// Connects to the virtual camera. Frames sent must be `width` by `height`.
+    pub fn open(width: u32, height: u32) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            let (inner, name) = macos::Sink::open(width, height)?;
+            Ok(Self { inner, width, height, name, counts: Counts::default() })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (width, height);
+            Err(Error::Unsupported)
+        }
+    }
+
+    /// The camera's name, as video-call apps list it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Sends one frame of BGRA pixels, top row first, `stride` bytes apart.
+    /// Returns false when the camera had not taken the last frame yet, so this
+    /// one was dropped rather than queued (queuing would add delay).
+    pub fn send(&mut self, bgra: &[u8], stride: usize) -> Result<bool> {
+        let row = self.width as usize * 4;
+        let want = stride.max(row) * (self.height as usize - 1) + row;
+        if stride < row || bgra.len() < want {
+            return Err(Error::BadFrame { got: bgra.len(), want });
+        }
+        #[cfg(target_os = "macos")]
+        let sent = self.inner.send(bgra, stride)?;
+        #[cfg(not(target_os = "macos"))]
+        let sent = false;
+        if sent {
+            self.counts.sent += 1;
+        } else {
+            self.counts.dropped += 1;
+        }
+        Ok(sent)
+    }
+
+    pub fn counts(&self) -> Counts {
+        self.counts
+    }
+}

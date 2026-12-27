@@ -1,0 +1,24 @@
+[package]
+name = "kawarimi-virtualcam"
+description = "Sends Kawarimi's output to a virtual camera that other apps can pick"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = "2.0.21"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFDictionary", "CFNumber", "CFBase"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std", "objc2-core-video", "CMBase", "CMTime", "CMSync", "CMSimpleQueue", "CMFormatDescription", "CMSampleBuffer",
+] }
+objc2-core-media-io = { version = "0.3.2", default-features = false, features = [
+    "std", "objc2-core-media", "CMIOHardware", "CMIOHardwareObject", "CMIOHardwareDevice", "CMIOHardwareStream", "CMIOHardwareSystem",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn",
+] }
+
+[dev-dependencies]
+kawarimi-camera = { path = "../kawarimi-camera" }

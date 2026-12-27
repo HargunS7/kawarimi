@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Kawarimi's icon: a crow before a lens, its back coming apart into feathers. Drawn for Kawarimi. -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#3b2a86"/><stop offset="0.55" stop-color="#1d1548"/><stop offset="1" stop-color="#0c0a22"/>
+    </linearGradient>
+    <linearGradient id="moon" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#ffc27a"/><stop offset="0.5" stop-color="#ff7d5c"/><stop offset="1" stop-color="#e23d6d"/>
+    </linearGradient>
+    <linearGradient id="crow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#221a4d"/><stop offset="1" stop-color="#0b0920"/>
+    </linearGradient>
+    <clipPath id="lens"><circle cx="512" cy="512" r="338"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
+  <circle cx="512" cy="512" r="338" fill="url(#moon)"/>
+  <circle cx="512" cy="512" r="368" fill="none" stroke="#ffb489" stroke-opacity="0.4" stroke-width="10"/>
+  <g clip-path="url(#lens)"><g transform="translate(20 62) scale(0.93)">
+  <!-- Head, beak, throat and breast; the back is on the left. -->
+  <path fill="url(#crow)" d="M 846 452
+    C 790 398 730 372 668 366
+    C 634 296 562 262 490 278
+    C 408 296 364 362 356 440
+    C 350 520 322 590 262 660
+    C 236 692 214 716 196 736
+    C 206 800 240 860 300 924
+    L 640 924
+    C 668 850 676 770 662 700
+    C 652 642 650 590 672 540
+    C 690 506 716 490 746 482
+    C 782 474 816 464 846 452 Z"/>
+  <!-- The mouth, and the eye. -->
+  <path d="M 838 454 C 778 446 726 448 682 462" fill="none" stroke="#ff9a6b" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="598" cy="392" r="36" fill="#ffd9a0"/>
+  <circle cx="605" cy="392" r="17" fill="#0b0920"/>
+  <!-- Feathers coming away. -->
+  <g fill="#0f0c2b">
+    <path d="M 330 430 C 280 420 236 440 214 486 C 262 494 306 476 330 430 Z"/>
+    <path d="M 312 536 C 254 520 200 540 170 594 C 230 606 284 588 312 536 Z"/>
+    <path d="M 340 336 C 306 316 268 320 240 350 C 276 368 314 364 340 336 Z"/>
+  </g>
+  </g></g>
+</svg>

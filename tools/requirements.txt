@@ -1,0 +1,9 @@
+# For tools/convert_models.py and tools/convert_inpainting.py (Python 3.12).
+numpy==2.5.5
+onnx==1.23.2
+onnxconverter-common==1.16.0
+onnxruntime==1.32.0
+onnxsim==0.8.1
+pillow==13.0.0
+tensorflow==2.22.0
+tf2onnx==1.17.0
