@@ -51,6 +51,9 @@ struct Params {
     glow_color: vec4<f32>,
     // Linear colour of the flames round the person.
     aura_color: vec4<f32>,
+    // For each light, where it is (height units) and how far it reaches,
+    // then its linear colour times its strength (src/light.rs).
+    lights: array<vec4<f32>, 8>,
 };
 
 @group(0) @binding(0) var camera_tex: texture_2d<f32>;

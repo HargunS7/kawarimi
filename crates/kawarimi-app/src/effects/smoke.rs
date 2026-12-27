@@ -36,7 +36,7 @@ const MARGIN: f32 = 0.035;
 /// How fast a puff swells to full size: a time constant, in seconds.
 const GROW: f32 = 0.04;
 /// Linear colour the person turns as the swap passes: the smoke's.
-const SMOKE: [f32; 3] = [0.62, 0.63, 0.66];
+const SMOKE: [f32; 3] = [0.55, 0.56, 0.58];
 /// When the log, there since the swap, drops: about when the smoke round it
 /// has thinned enough to see it.
 const LOG_DROP: f32 = 0.72;
@@ -103,7 +103,8 @@ impl Puff {
         Some(Sprite {
             pos: self.pos(t),
             size: self.size(age),
-            angle: 0.0,
+            // It rolls slowly over as it goes.
+            angle: (self.seed - 0.5) * 0.9 * age,
             blur: [0.0; 2],
             phase: self.boil * age,
             alpha,
@@ -247,7 +248,7 @@ impl SmokeSwap {
                 clear: [rng.range(0.2, 0.3), rng.range(0.35, 0.55)],
                 drift: [dir[0] * 0.05, dir[1] * 0.05 - 0.03],
                 tone: 0.3,
-                boil: rng.range(0.8, 1.4),
+                boil: rng.range(1.6, 2.8),
                 alpha: rng.range(0.85, 0.95),
                 seed: rng.unit(),
             });
@@ -271,7 +272,7 @@ impl SmokeSwap {
                     clear: [CLEAR_START + CLEAR_SPREAD * from_log.min(1.0) + rng.range(0.0, 0.08), rng.range(0.5, 0.8)],
                     drift: [dir[0] * drift, dir[1] * drift - 0.04],
                     tone: ((p0[1] - top) / (bottom - top).max(1e-3)).clamp(0.0, 1.0),
-                    boil: rng.range(0.6, 1.2),
+                    boil: rng.range(1.2, 2.4),
                     alpha: rng.range(0.94, 0.98),
                     seed: rng.unit(),
                 };
@@ -336,7 +337,7 @@ impl Transition for SmokeSwap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effects::noise::{fbm, hash2};
+    use crate::effects::noise::fbm;
     use kawarimi_vision::PersonMask;
 
     fn person() -> PersonMask {
@@ -357,28 +358,24 @@ mod tests {
     /// How much of the point `q` a puff hides: `puff` in
     /// `shaders/sprites.wgsl`, less its anti-aliasing.
     fn cover(s: &Sprite, q: [f32; 2]) -> f32 {
-        const LOBES: i32 = 6;
-        let p = [(q[0] - s.pos[0]) / s.size, (s.pos[1] - q[1]) / s.size];
+        let (dx, dy) = ((q[0] - s.pos[0]) / s.size, (s.pos[1] - q[1]) / s.size);
+        let (sin, cos) = s.angle.sin_cos();
+        let p = [cos * dx - sin * dy, sin * dx + cos * dy];
         let (seed, boil, cleared) = (s.seed, s.phase, s.extra[0]);
         let k = (seed * 65535.0) as u32;
-        let eaten = if cleared > 0.0 { cleared * (0.1 + 0.5 * fbm([p[0] * 2.2 + seed * 13.0, p[1] * 2.2 + boil * 0.3], k)) } else { 0.0 };
-        let soft = 0.1 * cleared;
-        let mut a = 0.0;
-        for i in 0..=LOBES {
-            let (c, r, shrink) = if i < LOBES {
-                let h = [hash2(i, 0, k), hash2(i, 1, k), hash2(i, 2, k)];
-                let angle = (seed + i as f32 / LOBES as f32) * TAU + (h[0] - 0.5) * 0.6 + 0.12 * (boil * 0.7 + i as f32 * 1.7).sin();
-                let d = 0.38 + 0.1 * h[1];
-                ([d * angle.cos(), d * angle.sin()], (0.3 + 0.12 * h[2]) * (1.0 + 0.06 * (boil * 1.3 + i as f32 * 2.3).sin()), 0.4 + 0.3 * h[0])
-            } else {
-                ([0.0; 2], 0.6, 0.6)
-            };
-            let d = (p[0] - c[0]).hypot(p[1] - c[1]) - r * (1.0 - shrink * cleared) + eaten;
-            let lobe = if soft > 0.0 { 1.0 - smoothstep(-soft, soft, d) } else { f32::from(d < 0.0) };
-            a = lobe + a * (1.0 - lobe);
-        }
-        a * s.alpha
+        let r = p[0].hypot(p[1]);
+        let eaten = if cleared > 0.0 { cleared * (0.25 + 1.1 * fbm([p[0] * 2.6 + seed * 13.0, p[1] * 2.6 + boil * 0.3], k + 11)) } else { 0.0 };
+        let w = [fbm([p[0] * 1.8, p[1] * 1.8 + boil * 0.45], k + 3) - 0.5, fbm([p[0] * 1.8 + 5.2, p[1] * 1.8 - boil * 0.35], k + 5) - 0.5];
+        let v = [p[0] + 0.6 * w[0], p[1] + 0.6 * w[1]];
+        let billow = 0.8 * fbm([v[0] * 2.6, v[1] * 2.6 - boil * 0.5], k) + 0.2 * fbm([v[0] * 6.0 + boil * 0.4, v[1] * 6.0 - boil * 0.8], k + 7);
+        let d = 0.78 - v[0].hypot(v[1]) + (billow - 0.5) * 1.25 - eaten;
+        let core = 1.0 - smoothstep(PUFF_CORE, PUFF_CORE + 0.26, r + eaten);
+        let wisps = smoothstep(-0.04, 0.36, d);
+        core.max(wisps) * (1.0 - smoothstep(0.9, 1.08, r)) * (1.0 - 0.3 * cleared) * s.alpha
     }
+
+    /// As in `shaders/sprites.wgsl`.
+    const PUFF_CORE: f32 = 0.56;
 
     fn moment(mask: Option<&PersonMask>) -> Moment<'_> {
         Moment { mask, faces: &[], frame_size: (1280, 720), aspect: ASPECT }

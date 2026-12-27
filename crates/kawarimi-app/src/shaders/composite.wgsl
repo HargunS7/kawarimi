@@ -274,7 +274,9 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
         // Above 0 is burnt, below still to burn.
         let d = k * 1.5 - 0.25 - (1.0 - uv.y) - rough;
         if d < -0.16 {
-            return camera;
+            let near = exp((d + 0.16) * 5.0) * smoothstep(0.02, 0.15, k) * (1.0 - smoothstep(0.85, 1.0, k));
+            let waver = 0.8 + 0.4 * value_noise(vec2<f32>(params.time * 9.0, q.x * 2.0), params.seed + 5u);
+            return camera * (vec3<f32>(1.0) + vec3<f32>(0.7, 0.24, 0.04) * near * waver);
         }
         let flicker = 0.75 + 0.5 * value_noise(q * 14.0 + vec2<f32>(0.0, params.time * 7.0), params.seed + 3u);
         if d < 0.0 {
@@ -323,6 +325,27 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
     return behind_at(uv, camera);
 }
 
+// What the glowing things light: surfaces take their colour, the person, who
+// is nearer to them, more than the wall behind. The rest of the picture
+// darkens a little, as a camera does when something bright comes into it.
+fn lit(color: vec3<f32>, uv: vec2<f32>, person: f32) -> vec3<f32> {
+    let q = vec2<f32>(uv.x * params.aspect, uv.y);
+    var light = vec3<f32>(0.0);
+    var glare = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let place = params.lights[2 * i];
+        if place.z <= 0.0 {
+            continue;
+        }
+        let colour = params.lights[2 * i + 1].rgb;
+        let d = distance(q, place.xy) / place.z;
+        light += colour * (1.0 - smoothstep(0.5, 1.5, d)) / (1.0 + 5.0 * d * d);
+        glare = max(glare, min(dot(colour, vec3<f32>(0.33)), 1.0));
+    }
+    let takes = mix(0.55, 1.0, smoothstep(0.25, 0.65, person));
+    return color * (1.0 - 0.12 * glare) * (vec3<f32>(1.0) + 0.9 * takes * light) + 0.025 * takes * light;
+}
+
 struct FsOut {
     // What the window shows, with debug views.
     @location(0) preview: vec4<f32>,
@@ -358,6 +381,7 @@ fn fs_composite(in: VsOut) -> FsOut {
     } else if params.aura > 0.0 {
         color = aura_over(uv, camera);
     }
+    color = lit(color, uv, person);
     let from_centre = length((uv - 0.5) * vec2<f32>(params.aspect, 1.0)) / (0.5 * length(vec2<f32>(params.aspect, 1.0)));
     color *= 1.0 - params.vignette * smoothstep(0.45, 1.05, from_centre);
     color = mix(color, vec3<f32>(0.93, 0.96, 1.0), params.flash);

@@ -354,55 +354,56 @@ fn arc(p: vec2<f32>, seed: f32, px: f32) -> vec4<f32> {
     return vec4<f32>((color * cover + vec3<f32>(0.05, 0.22, 0.9) * glow * 0.55) * taper, cover * taper);
 }
 
-// Smoke drawn the way cartoons draw it: a round middle with smaller round
-// lobes about it, white lit from the upper left, each outer lobe with a
-// flat shaded crescent on its lower right. As it clears, the lobes shrink and
-// noise eats into them. Until then the middle is solid out to PUFF_CORE,
-// which `SOLID` in effects/smoke.rs counts on. The tests there copy this.
-const PUFF_LOBES: i32 = 6;
-const PUFF_CORE: f32 = 0.6;
-// Towards the light, in the puff's own units, which have y up.
-const PUFF_LIGHT: vec2<f32> = vec2<f32>(-0.55, 0.83);
+// A puff of smoke: a churning, ragged ball of it, thick in the middle, fraying
+// into wisps and lit from the upper left, so that puffs heaped together read
+// as one billowing cloud. As it clears, noise eats it into shreds. Until then
+// the middle is solid out to PUFF_CORE, which `SOLID` in effects/smoke.rs
+// counts on. The tests there copy its cover.
+const PUFF_CORE: f32 = 0.56;
 
-fn puff(p: vec2<f32>, boil: f32, cleared: f32, tone: f32, seed: f32, px: f32) -> vec4<f32> {
+// How thick the smoke is at `p`: above 0 inside the puff.
+fn smoke_density(p: vec2<f32>, boil: f32, s: u32) -> f32 {
+    // Turbulence: the point looked up is pushed about, and more so as the
+    // puff ages, so its billows roll.
+    let w = vec2<f32>(
+        fbm(p * 1.8 + vec2<f32>(0.0, boil * 0.45), s + 3u),
+        fbm(p * 1.8 + vec2<f32>(5.2, -boil * 0.35), s + 5u),
+    ) - 0.5;
+    let q = p + 0.6 * w;
+    // Billows, and finer curls on them.
+    let billow = 0.8 * fbm(q * 2.6 + vec2<f32>(0.0, -boil * 0.5), s)
+        + 0.2 * fbm(q * 6.0 + vec2<f32>(boil * 0.4, -boil * 0.8), s + 7u);
+    return 0.78 - length(q) + (billow - 0.5) * 1.25;
+}
+
+fn puff(p: vec2<f32>, boil: f32, cleared: f32, tone: f32, seed: f32, px: f32, up: vec2<f32>) -> vec4<f32> {
     let s = u32(seed * 65535.0);
-    // How far in clearing has eaten here.
+    let r = length(p);
+    // How much clearing has taken here.
     var eaten = 0.0;
     if cleared > 0.0 {
-        eaten = cleared * (0.1 + 0.5 * fbm(p * 2.2 + vec2<f32>(seed * 13.0, boil * 0.3), s));
+        eaten = cleared * (0.25 + 1.1 * fbm(p * 2.6 + vec2<f32>(seed * 13.0, boil * 0.3), s + 11u));
     }
-    // Thinning smoke loses its edges and its shading.
-    let soft = 1.5 * px + 0.1 * cleared;
-    let flat = 1.0 - cleared;
-    let dim = 1.0 - 0.12 * tone;
-    let lit = vec3<f32>(0.95, 0.95, 0.93) * dim;
-    let shade = vec3<f32>(0.5, 0.53, 0.66) * (0.92 + 0.16 * seed) * dim;
-    // The lobes back to front, the middle last, colour premultiplied.
-    var color = vec3<f32>(0.0);
-    var a = 0.0;
-    for (var i = 0; i <= PUFF_LOBES; i++) {
-        var c = vec2<f32>(0.0);
-        var r = PUFF_CORE;
-        var shrink = 0.6;
-        // The middle is unshaded: inside a cloud, its crescents look like
-        // scratches.
-        var shaded = 0.0;
-        if i < PUFF_LOBES {
-            let h = vec3<f32>(hash2(i, 0, s), hash2(i, 1, s), hash2(i, 2, s));
-            let angle = (seed + f32(i) / f32(PUFF_LOBES)) * 6.2831853 + (h.x - 0.5) * 0.6 + 0.12 * sin(boil * 0.7 + f32(i) * 1.7);
-            c = (0.38 + 0.1 * h.y) * vec2<f32>(cos(angle), sin(angle));
-            r = (0.3 + 0.12 * h.z) * (1.0 + 0.06 * sin(boil * 1.3 + f32(i) * 2.3));
-            shrink = 0.4 + 0.3 * h.x;
-            shaded = flat;
-        }
-        r *= 1.0 - shrink * cleared;
-        let cover = 1.0 - smoothstep(-soft, soft, length(p - c) - r + eaten);
-        // Lit inside a copy of the lobe moved towards the light.
-        let dark = shaded * smoothstep(-px, px, length(p - c - PUFF_LIGHT * 0.3 * r) - 0.95 * r + eaten);
-        color = mix(lit, shade, dark) * cover + color * (1.0 - cover);
-        a = cover + a * (1.0 - cover);
+    let d = smoke_density(p, boil, s) - eaten;
+    let core = 1.0 - smoothstep(PUFF_CORE, PUFF_CORE + 0.26, r + eaten);
+    let wisps = smoothstep(-0.04 - 1.5 * px, 0.36, d);
+    let a = max(core, wisps) * (1.0 - smoothstep(0.9, 1.08, r)) * (1.0 - 0.3 * cleared);
+    if a <= 0.0 {
+        return vec4<f32>(0.0);
     }
-    return vec4<f32>(color / max(a, 1e-4), a);
+    // Light reaches a point the less, the more smoke lies between it and the
+    // light; and the puff as a whole is round.
+    let light = normalize(0.85 * up - 0.55 * vec2<f32>(up.y, -up.x));
+    let toward = smoke_density(p + light * 0.2, boil, s) - eaten;
+    let round = dot(p, light);
+    let lit = clamp(0.54 + 1.7 * (d - toward) + 0.42 * round, 0.0, 1.0);
+    let dim = (1.0 - 0.3 * tone) * (0.93 + 0.14 * seed);
+    let shade = vec3<f32>(0.14, 0.15, 0.18);
+    let bright = vec3<f32>(0.82, 0.82, 0.80);
+    // Thin smoke scatters light, and pales toward its edges.
+    let thin = 1.0 - smoothstep(0.0, 0.35, d);
+    let color = mix(mix(shade, bright, smoothstep(0.0, 1.0, lit)), vec3<f32>(0.66, 0.67, 0.68), 0.5 * thin) * dim;
+    return vec4<f32>(color, a);
 }
 
 // Black with a blue sheen: a raised wing catches the light, a lowered one is
@@ -489,20 +490,25 @@ fn fs_sprite(in: SpriteOut) -> SpriteFsOut {
     var color = vec3<f32>(0.0);
     if kind > 1.5 && kind < 2.5 {
         // Smoke is soft and slow enough to need no motion blur.
-        let smoke = puff(in.local, phase, in.extra.x, in.extra.y, seed, in.px);
+        let smoke = puff(in.local, phase, in.extra.x, in.extra.y, seed, in.px, in.up);
         cover = smoke.a;
         color = smoke.rgb;
     } else {
         // Average coverage along the motion during the shutter: motion blur.
         let jitter = pixel_noise(in.pos.xy);
+        // Depth, told from a crow's size: the big ones near the camera are
+        // out of focus, the small ones farther off are hazed by the air.
+        let size = 1.0 / (in.px * params.out_height);
+        let soft = in.px * (1.0 + 7.0 * smoothstep(0.062, 0.088, size));
+        let far = 1.0 - smoothstep(0.042, 0.064, size);
         for (var i = 0; i < BLUR_SAMPLES; i++) {
             let o = in.blur * ((f32(i) + jitter) / f32(BLUR_SAMPLES) - 0.5);
             let p = in.local - o;
             if kind < 0.5 {
                 let b = bird_shape(p, phase, seed, in.extra.x, in.extra.y, in.up);
-                let c = clamp(0.5 - b.x / in.px, 0.0, 1.0);
+                let c = clamp(0.5 - b.x / soft, 0.0, 1.0);
                 cover += c;
-                color += c * bird_color(p, b, seed, in.px);
+                color += c * mix(bird_color(p, b, seed, in.px), vec3<f32>(0.085, 0.09, 0.11), 0.6 * far);
             } else {
                 cover += clamp(0.5 - shape(p, kind, phase, seed) / in.px, 0.0, 1.0);
             }

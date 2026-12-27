@@ -26,6 +26,8 @@ use crate::tone::Tone;
 /// How many output textures to cycle through.
 pub const RING: usize = 3;
 
+use crate::light::LIGHTS;
+
 /// Matches `Params` in `shaders/common.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -55,6 +57,8 @@ struct Params {
     edge_color: [f32; 4],
     glow_color: [f32; 4],
     aura_color: [f32; 4],
+    /// For each light, where it is and how far it reaches, then its colour.
+    lights: [[f32; 4]; 2 * LIGHTS],
 }
 
 /// Linear colour of the power-up aura: gold.
@@ -599,6 +603,10 @@ impl Compositor {
             whole: scene.whole,
             ..Default::default()
         };
+        for (i, l) in crate::light::lights(&scene.sprites, params.aura, mask, params.aspect).into_iter().enumerate() {
+            params.lights[2 * i] = [l.at[0], l.at[1], l.reach, 0.0];
+            params.lights[2 * i + 1] = [l.colour[0], l.colour[1], l.colour[2], 0.0];
+        }
         if let Some(s) = &scene.sweep {
             params.sweep = s.edge as u32 as f32;
             params.swept = s.progress;
