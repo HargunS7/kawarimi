@@ -34,7 +34,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>kawarimi</string>
   <key>CFBundleIconFile</key><string>Kawarimi</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${version:-0.1.0}</string>
+  <key>CFBundleShortVersionString</key><string>${version:-1.0.0}</string>
   <key>LSMinimumSystemVersion</key><string>13.4</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>

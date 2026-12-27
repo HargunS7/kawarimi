@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "kawarimi-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -1410,7 +1410,7 @@ dependencies = [
 
 [[package]]
 name = "kawarimi-camera"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -1426,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "kawarimi-virtualcam"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kawarimi-camera",
  "objc2-core-foundation",
@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "kawarimi-vision"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "ort",
