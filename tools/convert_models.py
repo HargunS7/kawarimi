@@ -56,6 +56,12 @@ def convert(tflite: Path, onnx_path: Path) -> None:
     subprocess.run([sys.executable, "-m", "tf2onnx.convert", "--tflite", str(tflite),
                     "--output", str(onnx_path), "--opset", "17"],
                    check=True, capture_output=True, text=True)
+    # tf2onnx notes where the file was converted from: a path on this computer.
+    import onnx
+
+    model = onnx.load(str(onnx_path))
+    model.graph.doc_string = ""
+    onnx.save(model, str(onnx_path))
 
 
 def replace_transpose_conv_bias(onnx_path: Path) -> None:
