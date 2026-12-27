@@ -22,7 +22,9 @@ function Read-Camera($name) {
 $pattern = Start-Process target\release\examples\pattern.exe -ArgumentList '20' -PassThru -RedirectStandardOutput shots\pattern.log -RedirectStandardError shots\pattern.err
 Start-Sleep 4
 Read-Camera 'camera-pattern.png'
-python tools\windows\check_pattern.py shots\camera-pattern.png
+# `python` on a fresh Windows PC may only be a link to the Store.
+$python = if (Get-Command py -ErrorAction SilentlyContinue) { 'py' } else { 'python' }
+& $python tools\windows\check_pattern.py shots\camera-pattern.png
 if ($LASTEXITCODE -ne 0) { throw 'the picture did not come through the camera as sent' }
 $pattern.WaitForExit()
 
