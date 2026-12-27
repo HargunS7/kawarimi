@@ -237,6 +237,8 @@ pub struct Shared {
     /// What the effects are doing, for the window to show.
     pub effect: Mutex<String>,
     pub stage: Mutex<Stage>,
+    /// Whether the transition under way brings the person back.
+    pub returning: AtomicBool,
     /// Hand signs: what the user has set, and the one being held.
     pub sign_settings: Mutex<crate::signs::Settings>,
     pub sign: Mutex<crate::signs::Held>,
@@ -284,6 +286,7 @@ impl Pipeline {
             commands: Mutex::new(Vec::new()),
             effect: Mutex::new("Visible".into()),
             stage: Mutex::new(Stage::Shown),
+            returning: AtomicBool::new(false),
             sign_settings: Mutex::default(),
             sign: Mutex::new(None),
             sign_seen: Mutex::default(),
@@ -752,6 +755,7 @@ fn output_thread(
         }
 
         *lock(&shared.stage) = effects.stage();
+        shared.returning.store(effects.is_returning(), Ordering::Relaxed);
         let mut look = *lock(&shared.look);
         look.time = started.elapsed().as_secs_f32();
         look.self_view = effects.shows_background();

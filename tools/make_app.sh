@@ -16,7 +16,7 @@ cp target/release/kawarimi "$app/Contents/MacOS/kawarimi"
 cp models/*.onnx "$app/Contents/Resources/models/"
 cp -R LICENSE NOTICE licenses "$app/Contents/Resources/"
 
-sips -s format png assets/icon.svg --out "$work/icon.png" >/dev/null
+cp assets/icon-1024.png "$work/icon.png"
 for size in 16 32 128 256 512; do
   sips -z $size $size "$work/icon.png" --out "$work/Kawarimi.iconset/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) "$work/icon.png" --out "$work/Kawarimi.iconset/icon_${size}x${size}@2x.png" >/dev/null

@@ -120,24 +120,26 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: eframe::egui::ViewportBuilder::default().with_title("Kawarimi").with_inner_size([1280.0, 800.0]).with_icon(ui::icon()).with_min_inner_size([760.0, 520.0]),
+        viewport: eframe::egui::ViewportBuilder::default().with_title("Kawarimi").with_inner_size([1280.0, 800.0]).with_icon(ui::icon()).with_min_inner_size(ui::SMALLEST),
         ..Default::default()
     };
     eframe::run_native("Kawarimi", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, models_dir(), app::Timers { quit_after, minimize_at, trigger_at, photo_at, teach_at, effect, dump, record, still })?))))
 }
 
 /// Where the model files are: `$KAWARIMI_MODELS`, then next to the program
-/// (or in the macOS app bundle's Resources), then the source tree.
+/// (or in the macOS app bundle's Resources), then the source tree it was
+/// built in.
 fn models_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("KAWARIMI_MODELS") {
         return dir.into();
     }
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) {
-        for dir in [exe_dir.join("../Resources/models"), exe_dir.join("models")] {
+        // The last is from target/release in the source tree.
+        for dir in [exe_dir.join("../Resources/models"), exe_dir.join("models"), exe_dir.join("../../models")] {
             if dir.join("palm_detection.onnx").is_file() {
                 return dir;
             }
         }
     }
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models"))
+    PathBuf::from("models")
 }

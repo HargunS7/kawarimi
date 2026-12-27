@@ -1,6 +1,5 @@
-//! Hand shapes, as the 21 points hand tracking finds. They draw the window's
-//! pictures of the hand signs, and make up hands for tests and offline
-//! scenes.
+//! Hand shapes, as the 21 points hand tracking finds, for making up hands in
+//! tests and offline scenes.
 //!
 //! Points are in palm lengths (wrist to the middle knuckle), from the wrist,
 //! x to the right and y downwards, z away from the camera: a hand held up
@@ -14,6 +13,7 @@ pub enum Pose {
     /// Every finger out, spread.
     Open,
     /// Index and middle fingers out together, the others folded.
+    #[cfg_attr(not(test), allow(dead_code))]
     TwoUp,
     Fist,
     /// Fingers out and a little curled, as round a ball.

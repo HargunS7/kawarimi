@@ -33,6 +33,19 @@ Machine-learning models (models/)
     photo is included in Kawarimi.
 
 
+Fonts and icons (assets/)
+
+  fonts/SofiaSans.ttf and fonts/SofiaSansSemiCondensed.ttf
+    Sofia Sans, Copyright 2019 The Sofia Sans Project Authors,
+    https://github.com/lettersoup/Sofia-Sans.
+    SIL Open Font License 1.1 (licenses/SofiaSans-OFL.txt).
+
+  icons.png
+    Icons from Phosphor, Copyright (c) 2023 Phosphor Icons,
+    https://phosphoricons.com. MIT License (licenses/Phosphor-LICENSE.txt).
+    Modified: drawn into one white picture.
+
+
 Test images (crates/kawarimi-vision/tests/data/*.jpg)
 
   MediaPipe's test images, from https://storage.googleapis.com/mediapipe-assets,

@@ -746,7 +746,7 @@ pub fn run(dir: &Path, models: &Path, room: Option<&Path>, kind: Kind, only: &[S
         let mask = PersonMask { width: MASK.0, height: MASK.1, data: vec![0.0; MASK.0 * MASK.1] };
         let frame = picture(&room, Some(640.0), 0.0, 0, &steady, 0.0);
         let slot = compositor.render(&frame, Some(&mask), true, Look::default(), &Scene::default(), false);
-        crate::ui::sheet(&device, &queue, dir, &compositor.views[slot])?;
+        crate::ui::sheet_of_states(&device, &queue, dir, &compositor.views[slot])?;
     }
     if wanted("sprites") {
         sprite_sheet(&device, &queue, dir);

@@ -32,3 +32,20 @@ impl Drop for Responsive {
         };
     }
 }
+
+/// Whether the system asks apps for less movement (Reduce Motion).
+pub fn reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        // SAFETY: NSWorkspace's shared instance answers this with a BOOL; the
+        // app is linked with AppKit by its window library.
+        unsafe {
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            !workspace.is_null() && msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}

@@ -8,7 +8,28 @@ apps pick up the result as a camera.
 **Status: early.** Only macOS runs it so far. Windows comes next, then
 iPhone and Android as apps that record clips with effects.
 
+## Download
+
+For Macs with Apple silicon (M1 or later), on macOS 13.4 or newer.
+
+1. Get the `.dmg` from the
+   [latest release](https://github.com/HargunS7/kawarimi/releases/latest),
+   open it and drag Kawarimi to Applications.
+2. Open Kawarimi. macOS will refuse, because the app is not signed with an
+   Apple developer certificate or checked by Apple. To allow it, open **System
+   Settings → Privacy & Security**, scroll down, press **Open Anyway**, and
+   open it again.
+3. Allow the camera when macOS asks.
+
 Nothing leaves your computer: every model runs on your own machine.
+
+## The window
+
+Your camera picture fills it. The moves sit in a row along the bottom, with a
+button for the one you used last above them. Top right shows whether the
+camera, the room photo and calls are ready, and opens Settings. While others
+cannot see you, the row turns red and a red frame goes round the window. The
+compact button shrinks the window to sit beside a call.
 
 ## Vanishing
 
@@ -70,17 +91,16 @@ If it misreads your hands, choose **Teach my hands** in Settings and hold each
 pose it asks for. It takes about half a minute, stays on your computer, in
 `~/Library/Application Support/Kawarimi/hands.txt`, and **Forget** removes it.
 
-## Requirements
+## Calls
 
-- macOS 13.4 or newer on Apple silicon (M1 or later).
-- For calls: [OBS Studio](https://obsproject.com) (tested with 33.0.1),
-  started once with **Start Virtual Camera** clicked once so that macOS
-  installs its camera. Kawarimi sends its picture to that camera, which apps
-  list as "OBS Virtual Camera". Kawarimi will get a camera of its own later.
+Kawarimi uses [OBS Studio](https://obsproject.com) (tested with 33.0.1),
+opened once with **Start Virtual Camera** clicked so that macOS
+installs its camera. Kawarimi sends its picture to that camera, which apps
+list as "OBS Virtual Camera". Kawarimi will get a camera of its own later.
 
 ## Build
 
-There is no download yet: build it from source. You need [Rust](https://rustup.rs). The tracking models are in `models/`;
+To build it from source you need [Rust](https://rustup.rs). The tracking models are in `models/`;
 `tools/convert_models.py` is how they were made.
 
 ```sh

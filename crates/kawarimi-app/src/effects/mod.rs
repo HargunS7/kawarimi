@@ -317,6 +317,11 @@ impl Effects {
         }
     }
 
+    /// Whether the transition under way is bringing them back.
+    pub fn is_returning(&self) -> bool {
+        matches!(self.state, State::Returning { .. })
+    }
+
     /// Whether a transition is under way.
     pub fn is_busy(&self) -> bool {
         matches!(self.state, State::Leaving { .. } | State::Returning { .. })

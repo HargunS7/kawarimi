@@ -9,7 +9,7 @@ use eframe::{egui_wgpu, wgpu};
 use crate::compositor::{Compositor, RING};
 use crate::effects::{Command, Kind};
 use crate::pipeline::{PhotoAsk, Pipeline, Shown, lock};
-use crate::ui::{Ask, Options, View};
+use crate::ui::{Art, Ask, COMPACT, Options, SMALLEST, View};
 
 /// Where the window's choices are kept between runs.
 const OPTIONS: &str = "options";
@@ -47,7 +47,13 @@ pub struct App {
     pipeline: Pipeline,
     _responsive: crate::platform::Responsive,
     textures: Vec<TextureId>,
-    logo: egui::TextureHandle,
+    art: Art,
+    _art: [egui::TextureHandle; 3],
+    /// The system asks for less movement.
+    still: bool,
+    /// Whether the window is at its compact size, and the size it had before.
+    compact: bool,
+    full_size: egui::Vec2,
     options: Options,
     timers: Timers,
     started: Instant,
@@ -56,7 +62,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, models: PathBuf, timers: Timers) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         crate::ui::style(&cc.egui_ctx);
-        let logo = crate::ui::logo(&cc.egui_ctx);
+        let (art, handles) = crate::ui::art(&cc.egui_ctx);
         let render_state: &egui_wgpu::RenderState = cc.wgpu_render_state.as_ref().ok_or("Kawarimi needs the wgpu renderer")?;
         let device = &render_state.device;
         let compositor = Compositor::new(device, &render_state.queue, crate::WIDTH, crate::HEIGHT);
@@ -102,7 +108,19 @@ impl App {
             });
         }
         let options = cc.storage.and_then(|s| s.get_string(OPTIONS)).map_or_else(Options::default, |text| Options::load(&text));
-        Ok(Self { pipeline, _responsive: crate::platform::Responsive::begin(), textures, logo, options, timers, started: Instant::now() })
+        Ok(Self {
+            pipeline,
+            _responsive: crate::platform::Responsive::begin(),
+            textures,
+            art,
+            _art: handles,
+            still: crate::platform::reduce_motion(),
+            compact: false,
+            full_size: egui::vec2(1280.0, 800.0),
+            options,
+            timers,
+            started: Instant::now(),
+        })
     }
 }
 
@@ -124,7 +142,9 @@ impl eframe::App for App {
             picture: shown.as_ref().map(|s| self.textures[s.slot]),
             // Only a camera of the output's size is copied.
             own: shown.as_ref().filter(|s| s.size == (crate::WIDTH, crate::HEIGHT)).map(|_| self.textures[RING]),
-            logo: self.logo.id(),
+            art: self.art,
+            returning: shared.returning.load(std::sync::atomic::Ordering::Relaxed),
+            still: self.still,
             status: lock(&shared.status).clone(),
             virtual_camera: lock(&shared.virtual_camera).clone(),
             summary: lock(&shared.summary).clone(),
@@ -139,6 +159,7 @@ impl eframe::App for App {
             guessing: shared.guessing.load(std::sync::atomic::Ordering::Relaxed),
         };
         let out = crate::ui::window(ui, &view, &mut self.options);
+        self.size_window(ui.ctx());
         for ask in out.asks {
             match ask {
                 Ask::Effect(kind) if self.timers.trigger_at.is_empty() => lock(&shared.commands).push(Command::Toggle(kind)),
@@ -173,6 +194,28 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Shrinks the window to compact, or back, when the user asks.
+    fn size_window(&mut self, ctx: &egui::Context) {
+        if self.options.compact == self.compact {
+            return;
+        }
+        self.compact = self.options.compact;
+        let now = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
+        if self.compact {
+            if let Some(size) = now.filter(|s| s.x >= SMALLEST.x) {
+                self.full_size = size;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(COMPACT));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(COMPACT));
+        } else {
+            // Settings and the help on calls open at the smallest full size.
+            let size = if self.options.settings || self.options.calls_open { SMALLEST } else { self.full_size };
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(SMALLEST));
+        }
+    }
+
     fn draw_overlay(&self, painter: &egui::Painter, rect: Rect, shown: &Shown) {
         let Some(vision) = &shown.vision else { return };
         let (w, h) = (shown.size.0 as f32, shown.size.1 as f32);
@@ -180,30 +223,31 @@ impl App {
             let u = if self.options.mirror { 1.0 - x / w } else { x / w };
             pos2(rect.left() + u * rect.width(), rect.top() + y / h * rect.height())
         };
+        const EYES: Color32 = Color32::from_rgb(255, 98, 119);
+        const BONES: Color32 = Color32::from_rgb(92, 200, 255);
+        let graphite = Color32::from_rgba_unmultiplied(22, 23, 27, 230);
+        // Smaller over the small picture of themselves.
+        let scale = (rect.width() / 900.0).clamp(0.4, 1.0);
         for face in &vision.faces {
             let a = to_screen(face.xmin, face.ymin);
             let b = to_screen(face.xmin + face.width, face.ymin + face.height);
-            painter.rect_stroke(Rect::from_two_pos(a, b), 4.0, Stroke::new(2.0, Color32::from_rgb(255, 200, 40)), egui::StrokeKind::Middle);
+            painter.rect_stroke(Rect::from_two_pos(a, b), 4.0, Stroke::new(3.0 * scale, Color32::WHITE), egui::StrokeKind::Middle);
             for p in [face.right_eye, face.left_eye] {
-                painter.circle_filled(to_screen(p.x, p.y), 3.0, Color32::from_rgb(255, 200, 40));
+                painter.circle_filled(to_screen(p.x, p.y), 5.0 * scale, EYES);
             }
         }
         for hand in &vision.hands {
-            let color = match hand.handedness {
-                kawarimi_vision::Handedness::Left => Color32::from_rgb(80, 170, 255),
-                kawarimi_vision::Handedness::Right => Color32::from_rgb(255, 90, 120),
-            };
             let pts: Vec<Pos2> = hand.landmarks.iter().map(|l| to_screen(l.x, l.y)).collect();
             for (a, b) in HAND_BONES {
-                painter.line_segment([pts[a], pts[b]], Stroke::new(2.0, color));
+                painter.line_segment([pts[a], pts[b]], Stroke::new(3.0 * scale, BONES));
             }
             for p in &pts {
-                painter.circle_filled(*p, 3.0, Color32::WHITE);
+                painter.circle_filled(*p, 4.0 * scale, Color32::WHITE);
             }
             // What it is taken to be doing.
-            let text = painter.layout_no_wrap(crate::powers::reading(hand).to_owned(), egui::FontId::proportional(14.0), Color32::WHITE);
-            let around = Rect::from_center_size(pts[0] + vec2(0.0, 18.0), text.size() + vec2(14.0, 6.0));
-            painter.rect_filled(around, around.height() / 2.0, Color32::from_black_alpha(180));
+            let text = painter.layout_no_wrap(crate::powers::reading(hand).to_owned(), egui::FontId::proportional(13.0), Color32::WHITE);
+            let around = Rect::from_center_size(pts[0] + vec2(0.0, 18.0), text.size() + vec2(16.0, 6.0));
+            painter.rect_filled(around, 7.0, graphite);
             painter.galley(around.center() - text.size() / 2.0, text, Color32::WHITE);
         }
     }
