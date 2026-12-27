@@ -1426,7 +1426,7 @@ fn calls_body(ui: &mut Ui, status: &str) {
         return;
     }
     let steps = if kawarimi_virtualcam::carries_camera() {
-        ["Keep Kawarimi in the Applications folder.", "In System Settings, open General, then Login Items & Extensions.", "Under Camera Extensions, turn on Kawarimi Camera."]
+        ["Keep Kawarimi in the Applications folder.", "In System Settings, open General, then Login Items & Extensions.", "Scroll down to Kawarimi, press the round \u{201c}i\u{201d} button beside it, and turn on its extension."]
     } else {
         ["Install OBS Studio, from obsproject.com.", "Open it, press Start Virtual Camera once, then quit it.", "Allow the camera extension if macOS asks."]
     };

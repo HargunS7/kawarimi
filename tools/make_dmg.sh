@@ -1,6 +1,14 @@
 #!/bin/bash
 # Builds the download, target/Kawarimi-VERSION-apple-silicon.dmg: the app and
 # a link to Applications to drag it onto.
+#
+#   tools/make_dmg.sh                       for trying out, not for others
+#   KAWARIMI_TEAM=ID KAWARIMI_DEVELOPER_ID=1 KAWARIMI_NOTARY=NAME tools/make_dmg.sh
+#                                           signed, and checked by Apple
+#
+# NAME is where the keychain holds the Apple sign-in for Apple's check. Save
+# it once, with an app-specific password typed when it asks:
+#   xcrun notarytool store-credentials NAME --apple-id EMAIL --team-id ID
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Keep this computer's folder names out of the program.
@@ -15,4 +23,11 @@ ln -s /Applications "$work/Applications"
 rm -f "$dmg"
 hdiutil create -quiet -volname Kawarimi -srcfolder "$work" -format UDZO "$dmg"
 hdiutil verify -quiet "$dmg"
+if [ -n "${KAWARIMI_NOTARY:-}" ]; then
+  codesign --sign "Developer ID Application" --timestamp "$dmg"
+  # notarytool can succeed when Apple says no; stapling then fails.
+  xcrun notarytool submit "$dmg" --keychain-profile "$KAWARIMI_NOTARY" --wait
+  xcrun stapler staple "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+fi
 echo "Built $dmg"
