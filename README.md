@@ -27,16 +27,26 @@ video calls have not been tested on Windows yet.
 
 ### Mac
 
-For Macs with Apple silicon (M1 or later), on macOS 13.4 or newer.
+For Macs with Apple silicon (M1 or later), on macOS 13.4 or newer. It has been
+tried on one Mac so far, with macOS 27.
 
 1. Get the `.dmg` from
-   [Kawarimi 0.1.0](https://github.com/HargunS7/kawarimi/releases/tag/v0.1.0),
+   [Kawarimi 1.0.0 for Mac](https://github.com/HargunS7/kawarimi/releases/tag/v1.0.0-mac),
    open it and drag Kawarimi to Applications.
-2. Open Kawarimi. macOS will refuse, because the app is not signed with an
-   Apple developer certificate or checked by Apple. To allow it, open **System
-   Settings → Privacy & Security**, scroll down, press **Open Anyway**, and
-   open it again.
+2. Open Kawarimi from Applications. Apple has checked it, so macOS only asks
+   whether you want to open an app from the internet.
 3. Allow the camera when macOS asks.
+4. Allow the Kawarimi Camera, which calls use. Open **System Settings → General
+   → Login Items & Extensions**, scroll down to Kawarimi, press the round **i**
+   button beside it, and turn on its extension. The names differ a little
+   between versions of macOS.
+5. Close Kawarimi and open it again. Do the same with any call app that was
+   already open: macOS shows a new camera only to apps opened after it.
+
+After an update, Kawarimi asks to be closed and opened again once, for the same
+reason.
+
+Zoom, Meet, Discord and FaceTime have not been tested on a Mac yet.
 
 Nothing leaves your computer: every model runs on your own machine.
 
@@ -115,10 +125,9 @@ pose it asks for. It takes about half a minute, stays on your computer, in
 **Windows:** keep Kawarimi open, and pick the camera called "Kawarimi Camera"
 in Zoom, Meet or Discord. It needs nothing else.
 
-**Mac:** Kawarimi uses [OBS Studio](https://obsproject.com) (tested with 33.0.1),
-opened once with **Start Virtual Camera** clicked so that macOS
-installs its camera. Kawarimi sends its picture to that camera, which apps
-list as "OBS Virtual Camera". Kawarimi will get a camera of its own later.
+**Mac:** the same, once you have allowed the Kawarimi Camera (see
+[Download](#mac)). Open Kawarimi before the call app. It no longer needs OBS
+Studio.
 
 ## Build
 
@@ -137,6 +146,11 @@ build needs.
 
 On a Mac, run it from Terminal: macOS asks for camera access the first time. Or
 `tools/make_app.sh` builds `target/Kawarimi.app`, to open like any other app.
+
+Built that way, it has no camera of its own, and calls need
+[OBS Studio](https://obsproject.com), whose virtual camera it then uses. Apple
+allows a camera only from a paid developer team: with one signed in to Xcode,
+`KAWARIMI_TEAM=ID tools/make_app.sh` builds it in.
 
 The background model (`models/inpainting.onnx`, 99 MB) is too big for the
 repository. Without it, parts of the room that Kawarimi has never seen are
