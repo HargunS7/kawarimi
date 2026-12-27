@@ -5,15 +5,32 @@ your body, hands and face on your own computer and draws effects over your
 camera, such as scattering into a flock of crows and reappearing. Video call
 apps pick up the result as a camera.
 
-**Status: early.** Only macOS runs it so far. Windows comes next, then
-iPhone and Android as apps that record clips with effects.
+**Status: early.** It runs on Windows and macOS. iPhone and Android come next,
+as apps that record clips with effects.
 
 ## Download
 
+### Windows
+
+For 64-bit Windows 11, or Windows 10 version 1809 or newer.
+
+1. Get the `.exe` from
+   [Kawarimi 1.0.0](https://github.com/HargunS7/kawarimi/releases/tag/v1.0.0)
+   and open it.
+2. Windows will probably warn you, because the installer is not signed. To go
+   on, choose **More info**, then **Run anyway**.
+3. Press **Yes** when Windows asks for permission: the installer adds the
+   Kawarimi Camera, which calls use.
+
+It has been tried on one Windows 11 laptop so far. Hand signs, sound and real
+video calls have not been tested on Windows yet.
+
+### Mac
+
 For Macs with Apple silicon (M1 or later), on macOS 13.4 or newer.
 
-1. Get the `.dmg` from the
-   [latest release](https://github.com/HargunS7/kawarimi/releases/latest),
+1. Get the `.dmg` from
+   [Kawarimi 0.1.0](https://github.com/HargunS7/kawarimi/releases/tag/v0.1.0),
    open it and drag Kawarimi to Applications.
 2. Open Kawarimi. macOS will refuse, because the app is not signed with an
    Apple developer certificate or checked by Apple. To allow it, open **System
@@ -55,14 +72,16 @@ again to come back. Settings has a switch for them, and how long to hold.
   index and middle fingers of both up, the rest folded, left thumb on top.
 
 Instant Transmission can make a sound. Kawarimi comes without one: save it as
-`~/Library/Application Support/Kawarimi/teleport.mp3`. Only you hear it, not
+`teleport.mp3` in Kawarimi's folder, which is `%APPDATA%\Kawarimi` on Windows
+and `~/Library/Application Support/Kawarimi` on a Mac. Only you hear it, not
 the call. Settings has a switch.
 
 While you are gone, a small picture in the corner of the preview shows you
 what the camera still sees. Only you see it.
 
-Press **B** first and step out of view: Kawarimi takes a photo of your empty
-room, which the effects show while you are gone. Flying Thunder God turns the
+Choose **Take photo** or press **B** first, and step out of view: Kawarimi
+takes a photo of your empty room, which the effects show while you are gone.
+Without it, Kawarimi guesses what is behind you, and can leave smudges. Flying Thunder God turns the
 whole picture white for a moment, once each way: leave it out in calls with
 anyone sensitive to flashes.
 
@@ -89,11 +108,14 @@ with its palm up or down.
 
 If it misreads your hands, choose **Teach my hands** in Settings and hold each
 pose it asks for. It takes about half a minute, stays on your computer, in
-`~/Library/Application Support/Kawarimi/hands.txt`, and **Forget** removes it.
+`hands.txt` in Kawarimi's folder, and **Forget** removes it.
 
 ## Calls
 
-Kawarimi uses [OBS Studio](https://obsproject.com) (tested with 33.0.1),
+**Windows:** keep Kawarimi open, and pick the camera called "Kawarimi Camera"
+in Zoom, Meet or Discord. It needs nothing else.
+
+**Mac:** Kawarimi uses [OBS Studio](https://obsproject.com) (tested with 33.0.1),
 opened once with **Start Virtual Camera** clicked so that macOS
 installs its camera. Kawarimi sends its picture to that camera, which apps
 list as "OBS Virtual Camera". Kawarimi will get a camera of its own later.
@@ -108,7 +130,12 @@ cargo build --release
 ./target/release/kawarimi
 ```
 
-Run it from Terminal: macOS asks for camera access the first time. Or
+The Windows version is on the
+[`windows` branch](https://github.com/HargunS7/kawarimi/tree/windows). There,
+`tools/windows/build_here.ps1` builds its installer, and installs what the
+build needs.
+
+On a Mac, run it from Terminal: macOS asks for camera access the first time. Or
 `tools/make_app.sh` builds `target/Kawarimi.app`, to open like any other app.
 
 The background model (`models/inpainting.onnx`, 99 MB) is too big for the
