@@ -6,6 +6,8 @@
 //! must be installed and turned on once from OBS. On Windows the installer adds
 //! Kawarimi's own.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -16,6 +18,14 @@ pub const CAMERA_NAME: &str = "Kawarimi Camera";
 
 /// The camera extension's identifier on macOS.
 pub const EXTENSION_ID: &str = "io.github.hargunS7.kawarimi.camera";
+
+/// Whether macOS has installed the camera inside this app since it started.
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Notes that macOS has installed the camera inside this app.
+pub fn camera_installed() {
+    INSTALLED.store(true, Ordering::Relaxed);
+}
 
 /// Whether this program is a macOS app with Kawarimi's own camera inside.
 pub fn carries_camera() -> bool {
@@ -30,6 +40,10 @@ pub enum Error {
     NotInstalled,
     #[error("the Kawarimi Camera is not allowed yet, in System Settings")]
     NotAllowed,
+    /// macOS never shows a camera to programs that were already running when it
+    /// was installed or replaced.
+    #[error("the Kawarimi Camera was just installed: close Kawarimi and open it again to use it")]
+    Reopen,
     #[error("another program, or another copy of Kawarimi, is already sending to the camera")]
     InUse,
     #[error("the virtual camera would not start (status {0}); if OBS is sending to it, stop its virtual camera")]

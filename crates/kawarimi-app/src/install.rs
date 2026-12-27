@@ -46,6 +46,9 @@ mod macos {
             #[unsafe(method(request:didFinishWithResult:))]
             fn finished(&self, _request: &OSSystemExtensionRequest, result: OSSystemExtensionRequestResult) {
                 println!("camera install: done ({})", result.0);
+                if result == OSSystemExtensionRequestResult::Completed {
+                    kawarimi_virtualcam::camera_installed();
+                }
             }
 
             #[unsafe(method(request:didFailWithError:))]

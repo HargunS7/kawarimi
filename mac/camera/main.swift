@@ -4,6 +4,7 @@
 
 import CoreMediaIO
 import Foundation
+import os
 
 /// What Kawarimi looks for, in crates/kawarimi-virtualcam/src/macos.rs.
 let deviceID = UUID(uuidString: "215FB0E5-BD36-484D-A774-CEC58D7CF99E")!
@@ -14,9 +15,39 @@ let sinkID = UUID(uuidString: "C6C788E6-BDAD-4D3C-BD26-360B1019F75C")!
 /// own picture into the user's calls.
 let appSigningID = "io.github.hargunS7.kawarimi"
 
+let log = Logger(subsystem: "io.github.hargunS7.kawarimi.camera", category: "camera")
+
 let width: Int32 = 1280
 let height: Int32 = 720
 let frameRate: Int32 = 30
+
+/// What the kernel knows of a process's signature. The Security framework's
+/// calls also want the program's path, which this camera's sandbox hides.
+@_silgen_name("csops")
+func csops(_ pid: pid_t, _ operation: UInt32, _ data: UnsafeMutableRawPointer, _ size: Int) -> Int32
+
+/// The signing identifier (operation 11) or team (14) of a process.
+func signature(_ pid: pid_t, _ operation: UInt32) -> String? {
+    // An 8-byte header, then the text and a zero.
+    var bytes = [UInt8](repeating: 0, count: 1024)
+    guard csops(pid, operation, &bytes, bytes.count) == 0 else { return nil }
+    return String(decoding: bytes[8...].prefix { $0 != 0 }, as: UTF8.self)
+}
+
+/// Whether a process is Kawarimi, signed by the same team as this camera.
+/// `CMIOExtensionClient.signingID` would be simpler, but macOS 27 gives it as
+/// "unknown" for the app.
+func isApp(_ pid: pid_t) -> Bool {
+    var flags: UInt32 = 0
+    let known = csops(pid, 0, &flags, 4) == 0
+    // Valid (1), and with a certificate rather than ad hoc (2), so that macOS
+    // has checked the team.
+    let signed = known && flags & 1 != 0 && flags & 2 == 0
+    let (id, team) = (signature(pid, 11), signature(pid, 14))
+    if signed, id == appSigningID, let team, team == signature(getpid(), 14) { return true }
+    log.error("refused process \(pid): flags \(flags), \(id ?? "no identifier", privacy: .public), team \(team ?? "none", privacy: .public)")
+    return false
+}
 
 func hostNanoseconds() -> UInt64 {
     UInt64(CMClockGetTime(CMClockGetHostTimeClock()).seconds * Double(NSEC_PER_SEC))
@@ -71,7 +102,7 @@ final class Stream: NSObject, CMIOExtensionStreamSource {
 
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
         if isSink {
-            guard client.signingID == appSigningID else { return false }
+            guard isApp(client.pid) else { return false }
             self.client = client
         }
         return true

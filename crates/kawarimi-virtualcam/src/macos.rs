@@ -7,6 +7,7 @@
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::sync::atomic::Ordering;
 
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_media::{
@@ -82,10 +83,35 @@ fn string(object: CMIOObjectID, selector: u32) -> Option<String> {
     Some(value.to_string())
 }
 
+/// The device with this UID, if macOS lists it to this program.
+fn find(uid: &str) -> Option<CMIOObjectID> {
+    ids(kCMIOObjectSystemObject, kCMIOHardwarePropertyDevices)
+        .into_iter()
+        .find(|&d| string(d, kCMIODevicePropertyDeviceUID).as_deref() == Some(uid))
+}
+
+/// Why the camera is not there.
+fn missing() -> Error {
+    if !crate::carries_camera() {
+        Error::NotInstalled
+    } else if crate::INSTALLED.load(Ordering::Relaxed) {
+        Error::Reopen
+    } else {
+        Error::NotAllowed
+    }
+}
+
+/// After this many frames in a row that the camera did not take, about two
+/// seconds, check that it is still there.
+const STALLED: u32 = 60;
+
 unsafe extern "C-unwind" fn queue_altered(_stream: CMIOStreamID, _token: *mut c_void, _refcon: *mut c_void) {}
 
 pub(crate) struct Sink {
     device: CMIOObjectID,
+    uid: String,
+    /// Frames in a row that the camera has not taken.
+    stalled: u32,
     stream: CMIOStreamID,
     queue: CFRetained<CMSimpleQueue>,
     pool: CFRetained<CVPixelBufferPool>,
@@ -109,11 +135,7 @@ impl Sink {
             Err(_) if crate::carries_camera() => vec![OWN_DEVICE_UID.into()],
             Err(_) => vec![OWN_DEVICE_UID.into(), OBS_DEVICE_UID.into()],
         };
-        let devices = ids(kCMIOObjectSystemObject, kCMIOHardwarePropertyDevices);
-        let device = wanted
-            .iter()
-            .find_map(|uid| devices.iter().copied().find(|&d| string(d, kCMIODevicePropertyDeviceUID).as_deref() == Some(uid.as_str())))
-            .ok_or(if crate::carries_camera() { Error::NotAllowed } else { Error::NotInstalled })?;
+        let (device, uid) = wanted.into_iter().find_map(|uid| Some((find(&uid)?, uid))).ok_or_else(missing)?;
         let name = string(device, kCMIOObjectPropertyName).unwrap_or_else(|| "virtual camera".into());
         // The first stream is the camera apps read; the second is the sink.
         let streams = ids(device, kCMIODevicePropertyStreams);
@@ -136,7 +158,7 @@ impl Sink {
         if status != 0 {
             return Err(Error::Start(status));
         }
-        let sink = Sink { device, stream, queue, pool, format: None, clock, height: height as usize, row: width as usize * 4 };
+        let sink = Sink { device, uid, stalled: 0, stream, queue, pool, format: None, clock, height: height as usize, row: width as usize * 4 };
         Ok((sink, name))
     }
 
@@ -147,8 +169,13 @@ impl Sink {
         // SAFETY: plain queries on our queue.
         let (count, capacity) = unsafe { (self.queue.count(), self.queue.capacity()) };
         if count >= capacity {
+            self.stalled += 1;
+            if self.stalled.is_multiple_of(STALLED) && find(&self.uid) != Some(self.device) {
+                return Err(missing());
+            }
             return Ok(false);
         }
+        self.stalled = 0;
 
         let pixels = self.fill(bgra, stride)?;
         if self.format.is_none() {
