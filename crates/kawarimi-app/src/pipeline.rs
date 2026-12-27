@@ -319,8 +319,9 @@ impl Pipeline {
         }));
         threads.push(spawn("kawarimi-output", {
             let (shared, vision_in, output_in, board) = (shared.clone(), vision_in.clone(), output_in.clone(), board.clone());
-            // A test picture must never reach a call.
-            let live = still.is_none();
+            // A test picture must never reach a call, unless a test of the
+            // camera itself asks for that.
+            let live = still.is_none() || std::env::var_os("KAWARIMI_STILL_TO_CAMERA").is_some();
             move || output_thread(&shared, compositor, filler, &vision_in, &output_in, &board, &ctx, dump, record, live)
         }));
         // Opening the camera may wait for the user to answer the permission
@@ -380,19 +381,6 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
     std::thread::Builder::new().name(name.into()).spawn(f).expect("spawn thread")
 }
 
-/// Asks the OS to run this thread promptly, as it feeds what the user sees.
-fn set_interactive_priority() {
-    #[cfg(target_os = "macos")]
-    {
-        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
-        unsafe extern "C" {
-            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
-        }
-        // SAFETY: changes only the calling thread's scheduling class.
-        unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
-    }
-}
-
 fn frame_view(frame: &Frame) -> Option<ImageView<'_>> {
     ImageView::packed(&frame.data, frame.width, frame.height, PixelFormat::Bgra8).ok()
 }
@@ -421,7 +409,7 @@ impl<T: Send + 'static> Worker<T> {
         let (results_tx, results) = mpsc::channel();
         let (loaded_tx, loaded) = mpsc::channel();
         let thread = spawn(name, move || {
-            set_interactive_priority();
+            crate::platform::set_urgency(crate::platform::Urgency::Now);
             let mut model = match load() {
                 Ok(mut m) => {
                     // The first runs of a model are slow while it is set up;
@@ -490,7 +478,7 @@ fn log_err<T: Default>(what: &str, r: kawarimi_vision::Result<T>) -> T {
 }
 
 fn vision_thread(shared: &Shared, frames: &Latest<Arc<Frame>>, board: &Board, models: PathBuf) {
-    set_interactive_priority();
+    crate::platform::set_urgency(crate::platform::Urgency::Now);
     let paths = ModelPaths::in_dir(&models);
     let mut opts = ModelOptions::default();
     // For testing: KAWARIMI_ACCEL=cpu|coreml|auto picks where models run.
@@ -657,7 +645,7 @@ fn output_thread(
     record: Option<PathBuf>,
     live: bool,
 ) {
-    set_interactive_priority();
+    crate::platform::set_urgency(crate::platform::Urgency::Now);
     let mut stats = Stats::new();
     let mut out = VirtualOut::new(crate::WIDTH, crate::HEIGHT);
     let mut effects = Effects::new();

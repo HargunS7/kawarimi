@@ -1416,7 +1416,12 @@ fn sheet(ui: &mut Ui, places: &Places, view: &View, options: &mut Options, out: 
 /// How other apps get the picture, or the steps to set that up.
 fn calls_body(ui: &mut Ui, on: bool) {
     if on {
-        say(ui, "Other apps can see you. In Zoom, Meet, Teams or FaceTime, pick the camera called \u{201c}OBS Virtual Camera\u{201d}.", 15.0, 500.0, TEXT);
+        let apps = if cfg!(windows) { "Zoom, Meet or Discord" } else { "Zoom, Meet, Teams or FaceTime" };
+        say(ui, &format!("Other apps can see you. In {apps}, pick the camera called \u{201c}{}\u{201d}.", kawarimi_virtualcam::CAMERA_NAME), 15.0, 500.0, TEXT);
+        return;
+    }
+    if cfg!(windows) {
+        say(ui, "The Kawarimi Camera is missing or in use. Run the Kawarimi installer again, or close any other copy of Kawarimi.", 15.0, 500.0, TEXT);
         return;
     }
     for (i, step) in ["Install OBS Studio, from obsproject.com.", "Open it, press Start Virtual Camera once, then quit it.", "Allow the camera extension if macOS asks."].into_iter().enumerate() {
@@ -1527,7 +1532,7 @@ fn plain(picture: Option<TextureId>, art: Art) -> View {
         own: picture,
         art,
         status: "Camera: FaceTime HD Camera".into(),
-        virtual_camera: "Virtual camera: on, as \"OBS Virtual Camera\"".into(),
+        virtual_camera: format!("Virtual camera: on, as \"{}\"", kawarimi_virtualcam::CAMERA_NAME),
         summary: String::new(),
         stage: Stage::Shown,
         returning: false,

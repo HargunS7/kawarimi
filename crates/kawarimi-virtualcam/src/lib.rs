@@ -2,17 +2,24 @@
 //! FaceTime) can pick as their camera.
 //!
 //! On macOS this feeds the OBS Studio virtual camera, which must be installed
-//! and turned on once from OBS, until Kawarimi ships a camera of its own.
+//! and turned on once from OBS: a camera of its own would need a paid Apple
+//! developer certificate. On Windows the installer adds Kawarimi's own.
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
+
+/// What video-call apps list the camera as.
+pub const CAMERA_NAME: &str = if cfg!(windows) { "Kawarimi Camera" } else { "OBS Virtual Camera" };
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(
-        "no virtual camera found: install OBS Studio, then click Start Virtual Camera in OBS once to turn it on"
-    )]
+    #[cfg_attr(not(windows), error("no virtual camera found: install OBS Studio, then click Start Virtual Camera in OBS once to turn it on"))]
+    #[cfg_attr(windows, error("the Kawarimi Camera is not installed: run the Kawarimi installer again"))]
     NotInstalled,
+    #[error("another program, or another copy of Kawarimi, is already sending to the camera")]
+    InUse,
     #[error("the virtual camera would not start (status {0}); if OBS is sending to it, stop its virtual camera")]
     Start(i32),
     #[error("{call} failed with status {status}")]
@@ -37,6 +44,8 @@ pub struct Counts {
 pub struct VirtualCamera {
     #[cfg(target_os = "macos")]
     inner: macos::Sink,
+    #[cfg(windows)]
+    inner: windows::Sink,
     width: u32,
     height: u32,
     name: String,
@@ -51,7 +60,12 @@ impl VirtualCamera {
             let (inner, name) = macos::Sink::open(width, height)?;
             Ok(Self { inner, width, height, name, counts: Counts::default() })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let (inner, name) = windows::Sink::open(width, height)?;
+            Ok(Self { inner, width, height, name, counts: Counts::default() })
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = (width, height);
             Err(Error::Unsupported)
@@ -76,9 +90,9 @@ impl VirtualCamera {
         if stride < row || bgra.len() < want {
             return Err(Error::BadFrame { got: bgra.len(), want });
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let sent = self.inner.send(bgra, stride)?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let sent = false;
         if sent {
             self.counts.sent += 1;

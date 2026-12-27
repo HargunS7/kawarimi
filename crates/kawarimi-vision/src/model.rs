@@ -22,8 +22,6 @@ pub enum Accelerator {
     Cpu,
     /// Apple Neural Engine or GPU through Core ML.
     CoreMl,
-    /// Any DirectX 12 GPU on Windows.
-    DirectMl,
 }
 
 /// How to load each model.
@@ -55,7 +53,7 @@ fn default_cache_dir() -> Option<PathBuf> {
 /// Where `Accelerator::Auto` puts a model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AutoPlacement {
-    /// On the accelerator as `Accelerator::CoreMl` or `DirectMl` sets it up.
+    /// On the accelerator as `Accelerator::CoreMl` sets it up.
     Accelerator,
     /// Wherever ONNX Runtime finds most efficient.
     Efficient,
@@ -112,7 +110,7 @@ pub(crate) fn load(name: &'static str, path: &Path, opts: &ModelOptions, auto: A
     match opts.accelerator {
         Accelerator::Cpu => policy = AutoDevicePolicy::PreferCPU,
         Accelerator::Auto if auto == AutoPlacement::Efficient => {}
-        #[cfg(feature = "coreml")]
+        #[cfg(target_os = "macos")]
         Accelerator::Auto | Accelerator::CoreMl => {
             use ort::ep::coreml::{ComputeUnits, ModelFormat};
             let mut ep = ort::ep::CoreML::default()
@@ -125,10 +123,6 @@ pub(crate) fn load(name: &'static str, path: &Path, opts: &ModelOptions, auto: A
                 ep = ep.with_model_cache_dir(dir.display());
             }
             providers.push(ep.build());
-        }
-        #[cfg(feature = "directml")]
-        Accelerator::Auto | Accelerator::DirectMl => {
-            providers.push(ort::ep::DirectML::default().build());
         }
         #[allow(unreachable_patterns)]
         _ => {}

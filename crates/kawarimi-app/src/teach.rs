@@ -89,7 +89,7 @@ impl Lesson {
 
 /// Where what was learned is kept.
 pub fn file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Kawarimi/hands.txt"))
+    Some(crate::platform::data_dir()?.join("hands.txt"))
 }
 
 pub fn load() -> Taught {

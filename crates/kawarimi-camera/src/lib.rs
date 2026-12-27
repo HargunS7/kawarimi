@@ -1,16 +1,18 @@
 //! Webcam capture. Frames arrive on a capture thread as tightly packed BGRA.
 //!
-//! Only macOS (AVFoundation) is implemented so far; Windows (Media
-//! Foundation) comes next.
+//! macOS uses AVFoundation and Windows uses Media Foundation.
 
 use std::sync::{Arc, Mutex, Weak};
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("camera access was denied; allow it in System Settings > Privacy & Security > Camera")]
+    #[cfg_attr(not(windows), error("camera access was denied; allow it in System Settings > Privacy & Security > Camera"))]
+    #[cfg_attr(windows, error("camera access was denied; allow desktop apps in Settings > Privacy & security > Camera"))]
     Denied,
     #[error("no camera found")]
     NoCamera,
@@ -109,6 +111,39 @@ impl Pool {
     }
 }
 
+/// Draws a BGRA picture of `from` size into one of `to` size, filling it:
+/// what does not fit the shape is cut off evenly. Both are packed.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn fill(source: &[u8], from: (usize, usize), out: &mut [u8], to: (usize, usize)) {
+    let ((sw, sh), (w, h)) = (from, to);
+    if from == to {
+        out.copy_from_slice(source);
+        return;
+    }
+    // Source pixels per output pixel, in 1/65536ths.
+    let step = ((sw as u64) << 16).div_euclid(w as u64).min(((sh as u64) << 16).div_euclid(h as u64));
+    let left = (((sw as u64) << 16) - step * w as u64) / 2;
+    let top = (((sh as u64) << 16) - step * h as u64) / 2;
+    // The two source pixels either side of an output one, and how far
+    // between them, out of 256.
+    let at = |start: u64, i: usize, size: usize| {
+        let p = (start + step * i as u64 + step / 2).saturating_sub(1 << 15);
+        let low = (p >> 16) as usize;
+        (low.min(size - 1), (low + 1).min(size - 1), (p >> 8) as u32 & 0xff)
+    };
+    let columns: Vec<_> = (0..w).map(|x| at(left, x, sw)).collect();
+    for (y, line) in out.chunks_exact_mut(w * 4).take(h).enumerate() {
+        let (y0, y1, down) = at(top, y, sh);
+        let (upper, lower) = (&source[y0 * sw * 4..][..sw * 4], &source[y1 * sw * 4..][..sw * 4]);
+        for (pixel, &(x0, x1, across)) in line.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
+            for (c, value) in pixel.iter_mut().enumerate() {
+                let mix = |row: &[u8]| u32::from(row[x0 * 4 + c]) * (256 - across) + u32::from(row[x1 * 4 + c]) * across;
+                *value = ((mix(upper) * (256 - down) + mix(lower) * down + (1 << 15)) >> 16) as u8;
+            }
+        }
+    }
+}
+
 /// What to ask the camera for. It may deliver another size if this one is
 /// not supported; check each frame's size.
 #[derive(Clone, Debug)]
@@ -143,7 +178,11 @@ pub fn devices() -> Vec<Device> {
     {
         macos::devices()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::devices()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         Vec::new()
     }
@@ -153,6 +192,8 @@ pub fn devices() -> Vec<Device> {
 pub struct Camera {
     #[cfg(target_os = "macos")]
     _inner: macos::Capture,
+    #[cfg(windows)]
+    _inner: windows::Capture,
     name: String,
 }
 
@@ -166,7 +207,12 @@ impl Camera {
             let (inner, name) = macos::Capture::open(config, Box::new(on_frame))?;
             Ok(Camera { _inner: inner, name })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let (inner, name) = windows::Capture::open(config, Box::new(on_frame))?;
+            Ok(Camera { _inner: inner, name })
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = (config, on_frame);
             Err(Error::Unsupported)
@@ -206,5 +252,31 @@ pub fn now() -> f64 {
         use std::sync::OnceLock;
         static START: OnceLock<std::time::Instant> = OnceLock::new();
         START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture whose pixels say where they are: blue for across, green for
+    /// down.
+    fn ramp(w: usize, h: usize) -> Vec<u8> {
+        (0..h).flat_map(|y| (0..w).flat_map(move |x| [x as u8, y as u8, 7, 255])).collect()
+    }
+
+    #[test]
+    fn filling_keeps_the_middle_and_the_shape() {
+        // 4:3 into 16:9: the top and bottom are cut, the sides are kept.
+        let source = ramp(160, 120);
+        let mut out = vec![0; 160 * 90 * 4];
+        fill(&source, (160, 120), &mut out, (160, 90));
+        assert_eq!(&out[..4], &[0, 15, 7, 255]);
+        assert_eq!(&out[out.len() - 4..], &[159, 104, 7, 255]);
+        // Twice the size: the same picture, filled out.
+        let mut big = vec![0; 320 * 240 * 4];
+        fill(&source, (160, 120), &mut big, (320, 240));
+        assert_eq!(&big[..4], &[0, 0, 7, 255]);
+        assert_eq!(&big[big.len() - 4..], &[159, 119, 7, 255]);
     }
 }

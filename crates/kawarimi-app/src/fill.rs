@@ -754,7 +754,7 @@ impl Filler {
         std::thread::Builder::new()
             .name("kawarimi-fill".into())
             .spawn(move || {
-                set_background_priority();
+                crate::platform::set_urgency(crate::platform::Urgency::Later);
                 let mut inpainter = None;
                 for plate in plates {
                     if inpainter.is_none() {
@@ -790,19 +790,6 @@ impl Filler {
         let result = self.rx.try_recv().ok()?;
         self.busy = false;
         Some(result)
-    }
-}
-
-/// Lets frames, vision and the window go first.
-fn set_background_priority() {
-    #[cfg(target_os = "macos")]
-    {
-        const QOS_CLASS_UTILITY: u32 = 0x11;
-        unsafe extern "C" {
-            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
-        }
-        // SAFETY: only changes this thread's scheduling class.
-        unsafe { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) };
     }
 }
 

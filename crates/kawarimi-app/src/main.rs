@@ -16,6 +16,9 @@
 //! frame was drawn from, with the camera (about 80 MB a second) or with one
 //! offline scene, and `--replay FILE DIR [EFFECT]` draws it again: see record.rs.
 
+// No console window behind the app on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod compositor;
 mod backdrop;

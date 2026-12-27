@@ -54,6 +54,14 @@ Test images (crates/kawarimi-vision/tests/data/*.jpg)
   MediaPipe's results on those images, made by tools/mediapipe_reference.py.
 
 
+The Windows camera (KawarimiCamera32.dll and KawarimiCamera64.dll)
+
+  Softcam, Copyright (c) 2020 tshino, https://github.com/tshino/softcam.
+    MIT License (licenses/softcam-LICENSE.txt). It includes Microsoft's
+    DirectShow base classes. Modified: renamed, with its own class id, by
+    tools/package_windows.py.
+
+
 Libraries built into the app
 
   ONNX Runtime 1.31.0, Copyright (c) Microsoft Corporation.

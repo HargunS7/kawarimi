@@ -5,14 +5,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[features]
-default = ["coreml"]
-coreml = ["ort/coreml"]
-directml = ["ort/directml"]
-
 [dependencies]
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-native", "api-31"] }
 thiserror = "2.0.21"
+
+# Core ML on a Mac. Elsewhere the models run on the processor, which is quick
+# enough for models this small.
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["coreml"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

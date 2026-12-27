@@ -1,0 +1,83 @@
+name: Windows
+
+# Builds, tests and packages the Windows installer.
+on:
+  push:
+    branches: [windows]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: microsoft/setup-msbuild@v3
+      - name: Tools
+        run: choco install ffmpeg innosetup --no-progress -y
+
+      - name: Background model from last time
+        id: model
+        uses: actions/cache@v6
+        with:
+          path: models/inpainting.onnx
+          key: inpainting-${{ hashFiles('tools/convert_inpainting.py') }}
+      - name: Background model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          pip install numpy==2.5.5 onnx==1.23.2 onnxruntime==1.32.0 onnxsim==0.8.1
+          python tools/convert_inpainting.py
+
+      - name: Rust
+        run: rustup update stable --no-self-update
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Tests
+        shell: pwsh
+        run: |
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=red:s=1280x360 -f lavfi -i color=blue:s=1280x360 -filter_complex vstack -t 2 -r 30 -c:v libx264 -pix_fmt yuv420p "$env:RUNNER_TEMP\halves.mp4"
+          $env:KAWARIMI_TEST_VIDEO = "$env:RUNNER_TEMP\halves.mp4"
+          cargo test --release --workspace -- --test-threads=2 --nocapture
+      - name: Build
+        run: |
+          cargo build --release -p kawarimi-app
+          cargo build --release -p kawarimi-virtualcam --example pattern
+
+      - name: Package
+        shell: pwsh
+        run: |
+          python tools/package_windows.py
+          New-Item -ItemType Directory -Force target\windows\redist | Out-Null
+          foreach ($arch in 'x64', 'x86') {
+            Invoke-WebRequest "https://aka.ms/vs/17/release/vc_redist.$arch.exe" -OutFile "target\windows\redist\vc_redist.$arch.exe"
+          }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" tools\windows\kawarimi.iss
+          if ($LASTEXITCODE -ne 0) { throw 'the installer did not build' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: target/windows/*-setup.exe
+          if-no-files-found: error
+
+      - name: Install and try it
+        shell: pwsh
+        run: tools\windows\test_installed.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: shots
