@@ -15,7 +15,9 @@ only fetches and renames the source, which works on any system.
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -44,8 +46,19 @@ def run(*command: str, cwd: Path = ROOT) -> None:
     subprocess.run(command, cwd=cwd, check=True)
 
 
+def remove(folder: Path) -> None:
+    """Deletes a folder, if it is there, with the files Git made read-only,
+    which Windows otherwise keeps."""
+    def writable(delete, path, _error) -> None:
+        os.chmod(path, stat.S_IWRITE)
+        delete(path)
+
+    if folder.exists():
+        shutil.rmtree(folder, onerror=writable)
+
+
 def camera_source() -> None:
-    shutil.rmtree(SOFTCAM, ignore_errors=True)
+    remove(SOFTCAM)
     SOFTCAM.mkdir(parents=True)
     run("git", "init", "--quiet", cwd=SOFTCAM)
     run("git", "fetch", "--quiet", "--depth", "1", REPOSITORY, COMMIT, cwd=SOFTCAM)

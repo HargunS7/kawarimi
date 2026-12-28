@@ -22,7 +22,9 @@ function Read-Camera($name) {
 $pattern = Start-Process target\release\examples\pattern.exe -ArgumentList '20' -PassThru -RedirectStandardOutput shots\pattern.log -RedirectStandardError shots\pattern.err
 Start-Sleep 4
 Read-Camera 'camera-pattern.png'
-python tools\windows\check_pattern.py shots\camera-pattern.png
+# `python` on a fresh Windows PC may only be a link to the Store.
+$python = if (Get-Command py -ErrorAction SilentlyContinue) { 'py' } else { 'python' }
+& $python tools\windows\check_pattern.py shots\camera-pattern.png
 if ($LASTEXITCODE -ne 0) { throw 'the picture did not come through the camera as sent' }
 $pattern.WaitForExit()
 
@@ -35,6 +37,8 @@ ffmpeg -hide_banner -loglevel error -y -i crates\kawarimi-vision\tests\data\vict
 $env:KAWARIMI_MUTE = '1'
 $env:KAWARIMI_STILL_TO_CAMERA = '1'
 $run = Start-Process "$app\kawarimi.exe" -ArgumentList '--still', 'shots\still.bmp', '--trigger-at', '14', '--quit-after', '22' -PassThru -RedirectStandardOutput shots\run.log -RedirectStandardError shots\run.err
+# Without its handle, Windows PowerShell forgets the exit code.
+$null = $run.Handle
 Start-Sleep 11
 Read-Camera 'camera-app.png'
 Start-Sleep 6
