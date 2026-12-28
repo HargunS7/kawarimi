@@ -15,7 +15,7 @@ as apps that record clips with effects.
 For 64-bit Windows 11, or Windows 10 version 1809 or newer.
 
 1. Get the `.exe` from
-   [Kawarimi 1.0.0](https://github.com/HargunS7/kawarimi/releases/tag/v1.0.0)
+   [Kawarimi 1.1.0](https://github.com/HargunS7/kawarimi/releases/tag/v1.1.0)
    and open it.
 2. Windows will probably warn you, because the installer is not signed. To go
    on, choose **More info**, then **Run anyway**.
@@ -31,7 +31,7 @@ For Macs with Apple silicon (M1 or later), on macOS 13.4 or newer. It has been
 tried on one Mac so far, with macOS 27.
 
 1. Get the `.dmg` from
-   [Kawarimi 1.0.0 for Mac](https://github.com/HargunS7/kawarimi/releases/tag/v1.0.0-mac),
+   [Kawarimi 1.1.0](https://github.com/HargunS7/kawarimi/releases/tag/v1.1.0),
    open it and drag Kawarimi to Applications.
 2. Open Kawarimi from Applications. Apple has checked it, so macOS only asks
    whether you want to open an app from the internet.
@@ -139,10 +139,10 @@ cargo build --release
 ./target/release/kawarimi
 ```
 
-The Windows version is on the
-[`windows` branch](https://github.com/HargunS7/kawarimi/tree/windows). There,
-`tools/windows/build_here.ps1` builds its installer, and installs what the
-build needs.
+On Windows, `tools/windows/build_here.ps1` builds the installer, and installs
+what the build needs. It builds the newest code on the
+[`windows` branch](https://github.com/HargunS7/kawarimi/tree/windows), not your
+own copy.
 
 On a Mac, run it from Terminal: macOS asks for camera access the first time. Or
 `tools/make_app.sh` builds `target/Kawarimi.app`, to open like any other app.
