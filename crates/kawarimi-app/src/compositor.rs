@@ -19,7 +19,7 @@ use eframe::wgpu;
 use kawarimi_camera::Frame;
 use kawarimi_vision::PersonMask;
 
-use crate::effects::{Scene, Sprite};
+use crate::effects::{Bone, FINGERS, Scene, Sprite};
 use crate::fill::{covered, Fill, Grid, Pin, PlateCopy};
 use crate::tone::Tone;
 
@@ -53,12 +53,15 @@ struct Params {
     whole: f32,
     flash: f32,
     aura: f32,
-    pad: [f32; 2],
+    /// How many of `bones` there are.
+    fingers: f32,
+    pad: f32,
     edge_color: [f32; 4],
     glow_color: [f32; 4],
     aura_color: [f32; 4],
     /// For each light, where it is and how far it reaches, then its colour.
     lights: [[f32; 4]; 2 * LIGHTS],
+    bones: [Bone; FINGERS],
 }
 
 /// Linear colour of the power-up aura: gold.
@@ -626,6 +629,10 @@ impl Compositor {
             params.lights[2 * i] = [l.at[0], l.at[1], l.reach, 0.0];
             params.lights[2 * i + 1] = [l.colour[0], l.colour[1], l.colour[2], 0.0];
         }
+        for (to, bone) in params.bones.iter_mut().zip(&scene.fingers) {
+            *to = *bone;
+        }
+        params.fingers = scene.fingers.len().min(FINGERS) as f32;
         if let Some(s) = &scene.sweep {
             params.sweep = s.edge as u32 as f32;
             params.swept = s.progress;

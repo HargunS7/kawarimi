@@ -114,11 +114,31 @@ pub struct Dissolve {
     pub glow_color: [f32; 3],
 }
 
+/// A finger's bone that may be in front of an energy ball: `FINGERS` at most
+/// are drawn. Matches the pairs in `Params::bones` in `shaders/common.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Bone {
+    /// Its ends, in height units.
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    /// Half the finger's width, in height units.
+    pub radius: f32,
+    /// How surely each end is in front, 0..1.
+    pub front: [f32; 2],
+    pub pad: f32,
+}
+
+/// Three bones in each finger of two hands.
+pub const FINGERS: usize = 30;
+
 /// Everything effects add to one frame.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub dissolve: Option<Dissolve>,
     pub sprites: Vec<Sprite>,
+    /// Fingers that may be in front of an energy ball.
+    pub fingers: Vec<Bone>,
     pub sweep: Option<Sweep>,
     /// How much of a white flash covers the picture, 0..1.
     pub flash: f32,

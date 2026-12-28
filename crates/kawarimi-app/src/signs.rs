@@ -265,7 +265,7 @@ mod tests {
         }
         let landmarks = world.map(|p| Landmark { x: x + p.x * 1150.0, y: y + p.y * 1150.0, z: p.z });
         let roi = RotatedRect { cx: x, cy: y - 100.0, width: 420.0, height: 420.0, angle: 0.0 };
-        Hand { id: 0, landmarks, world, presence: 1.0, handedness: Handedness::Left, handedness_score: 1.0, roi, taught: None }
+        Hand { id: 0, landmarks, world, presence: 1.0, handedness: Handedness::Left, handedness_score: 1.0, roi, taught: None, behind: [0.0; 2], speed: [0.0; 2] }
     }
 
     const TWO: [bool; 4] = [false, false, true, true];

@@ -113,7 +113,21 @@ pub fn hand(pose: Pose, held: Held) -> Hand {
     // The model reads a camera's picture as a mirror, so a hand with its
     // palm to the camera and thumb on the right is its "right".
     let handedness = if held.flipped { Handedness::Left } else { Handedness::Right };
-    Hand { id: 0, landmarks, world, presence: 1.0, handedness, handedness_score: 1.0, roi, taught: None }
+    Hand { id: 0, landmarks, world, presence: 1.0, handedness, handedness_score: 1.0, roi, taught: None, behind: [0.0; 2], speed: [0.0; 2] }
+}
+
+/// A hand laid flat, palm up, then tipped back by `raised` radians: its
+/// fingers rise from pointing at the camera, and its back turns to it.
+pub fn raised(pose: Pose, held: Held, raised: f32) -> Hand {
+    let mut hand = hand(pose, Held { flat: true, turn: 0.0, ..held });
+    let ((s, c), (rs, rc)) = (raised.sin_cos(), held.turn.sin_cos());
+    let scale = hand.landmarks[joint::MIDDLE_TIP].z / hand.world[joint::MIDDLE_TIP].z;
+    for (p, w) in hand.landmarks.iter_mut().zip(&mut hand.world) {
+        let (x, y, z) = (w.x, c * w.y + s * w.z, c * w.z - s * w.y);
+        *w = Landmark { x: rc * x - rs * y, y: rs * x + rc * y, z };
+        *p = Landmark { x: held.wrist[0] + w.x * scale, y: held.wrist[1] + w.y * scale, z: z * scale };
+    }
+    hand
 }
 
 #[cfg(test)]

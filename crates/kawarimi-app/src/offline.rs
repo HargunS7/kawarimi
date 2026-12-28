@@ -380,27 +380,39 @@ fn paint_hand(frame: &mut Frame, hand: &Hand) {
     }
 }
 
-/// Each hand power as its button shows it, over the made-up person, and the
+/// Adds a made-up hand to the person's mask, roughly.
+fn mask_hand(mask: &mut PersonMask, hand: &Hand) {
+    let (sx, sy) = (WIDTH as f32 / mask.width as f32, HEIGHT as f32 / mask.height as f32);
+    let near = hand.size() * 0.09;
+    for (i, v) in mask.data.iter_mut().enumerate() {
+        let (x, y) = (((i % mask.width) as f32 + 0.5) * sx, ((i / mask.width) as f32 + 0.5) * sy);
+        if hand.landmarks.iter().any(|p| (p.x - x).hypot(p.y - y) < near) {
+            *v = 1.0;
+        }
+    }
+}
+
+/// Each hand power as made-up hands start it, over the made-up person, and the
 /// glint of concentrating for Instant Transmission.
 fn powers_sheets(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &Path) -> std::io::Result<()> {
     let aspect = WIDTH as f32 / HEIGHT as f32;
     for power in Power::ALL {
         let mut compositor = Compositor::new(device, queue, WIDTH, HEIGHT);
         let mut powers = Powers::default();
-        powers.demo(power, 0.0);
+        let only = crate::powers::Settings { on: Power::ALL.map(|p| p == power) };
         let moments: [u64; 8] = if power == Power::Wave { [12, 24, 40, 55, 61, 66, 78, 92] } else { [14, 18, 24, 30, 45, 62, 80, 99] };
         let mut pictures = Vec::new();
         for seq in 0..=moments[7] {
             let time = seq as f64 / FPS;
             let mut frame = picture(room, Some(640.0), time, seq, &steady, 0.0);
-            if time < 3.2 {
-                for hand in crate::powers::demo_hands(power, time, (WIDTH, HEIGHT)) {
-                    paint_hand(&mut frame, &hand);
-                }
+            let hands = if time < 3.2 { crate::powers::demo_hands(power, time, (WIDTH, HEIGHT)) } else { Vec::new() };
+            let mut mask = rough_mask(Some(640.0), seq);
+            for hand in &hands {
+                paint_hand(&mut frame, hand);
+                mask_hand(&mut mask, hand);
             }
-            let mask = rough_mask(Some(640.0), seq);
-            let drawn = powers.update(&[], Some(&mask), time, Default::default(), (WIDTH, HEIGHT), aspect, false);
-            let scene = Scene { sprites: drawn.sprites, aura: drawn.aura, flash: drawn.flash, ..Scene::default() };
+            let drawn = powers.update(&hands, Some(&mask), time, only, (WIDTH, HEIGHT), aspect, false);
+            let scene = Scene { sprites: drawn.sprites, fingers: drawn.fingers, aura: drawn.aura, flash: drawn.flash, ..Scene::default() };
             compositor.render(&frame, Some(&mask), true, Look { time: time as f32, ..Default::default() }, &scene, true);
             compositor.read_program(|bgra, stride| {
                 if moments.contains(&seq) {
@@ -411,6 +423,31 @@ fn powers_sheets(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &
         let word = power.name().to_lowercase().replace(' ', "-");
         std::fs::write(dir.join(format!("power-{word}.bmp")), contact(&pictures))?;
     }
+    // The ball in a hand curled round it, held in eight ways.
+    let mut pictures = Vec::new();
+    for i in 0..8u64 {
+        let mut compositor = Compositor::new(device, queue, WIDTH, HEIGHT);
+        let mut powers = Powers::default();
+        let raised = [0.1, 0.35, 0.6, 0.85][i as usize % 4];
+        let (turn, x) = if i < 4 { (0.0, 400.0) } else { ([-0.5, 0.5][i as usize % 2], 640.0) };
+        let hand = crate::poses::raised(crate::poses::Pose::Cup, crate::poses::Held { turn, ..crate::poses::Held::at([x, 520.0], 110.0) }, raised);
+        for seq in 0..=40 {
+            let time = seq as f64 / FPS;
+            let mut frame = picture(room, Some(640.0), time, seq, &steady, 0.0);
+            let mut mask = rough_mask(Some(640.0), seq);
+            paint_hand(&mut frame, &hand);
+            mask_hand(&mut mask, &hand);
+            let drawn = powers.update(std::slice::from_ref(&hand), Some(&mask), time, Default::default(), (WIDTH, HEIGHT), aspect, false);
+            let scene = Scene { sprites: drawn.sprites, fingers: drawn.fingers, ..Scene::default() };
+            compositor.render(&frame, Some(&mask), true, Look { time: time as f32, ..Default::default() }, &scene, true);
+            compositor.read_program(|bgra, stride| {
+                if seq == 40 {
+                    pictures.push(half(bgra, stride));
+                }
+            });
+        }
+    }
+    std::fs::write(dir.join("power-in-hand.bmp"), contact(&pictures))?;
     Ok(())
 }
 

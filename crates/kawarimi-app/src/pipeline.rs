@@ -131,6 +131,8 @@ impl<T> Latest<T> {
 pub struct Vision {
     /// The frame these results are for.
     pub seq: u64,
+    /// When that frame was taken, by the camera's clock.
+    pub time: f64,
     pub hands: Vec<Hand>,
     pub faces: Vec<FaceDetection>,
     pub mask: Option<PersonMask>,
@@ -591,7 +593,7 @@ fn vision_thread(shared: &Shared, frames: &Latest<Arc<Frame>>, board: &Board, mo
         }
         head = finder.find(&faces_found, mask.as_ref(), (frame.width, frame.height), frame.time);
         parts[7].push(hands.len() as f32);
-        board.publish(Arc::new(Vision { seq: frame.seq, hands, faces: faces_found, mask, ms }));
+        board.publish(Arc::new(Vision { seq: frame.seq, time: frame.time, hands, faces: faces_found, mask, ms }));
 
         for (v, x) in parts.iter_mut().zip([age, hands_ms, mask_ms, face_ms, ms]) {
             v.push(x);
@@ -655,7 +657,17 @@ fn output_thread(
     let mut backdrop = Backdrop::new();
     let mut guess = Guessing::default();
     let mut dumper = dump.map(Dumper::start);
-    let mut recorder = record.and_then(|path| Recorder::start(&path, false).inspect_err(|e| eprintln!("recording: {e}")).ok());
+    let mut recorder = record.map(|path| match Recorder::start(&path, false) {
+        Ok(r) => {
+            println!("recording to {}", std::path::absolute(&path).unwrap_or(path).display());
+            r
+        }
+        // Going on would look like recording.
+        Err(e) => {
+            eprintln!("could not record to {}: {e}", path.display());
+            std::process::exit(1);
+        }
+    });
     let mut checked_program = false;
     let started = Instant::now();
     while !shared.stop.load(Ordering::Relaxed) {
@@ -723,11 +735,16 @@ fn output_thread(
                 powers.demo(power, frame.time);
             }
         }
-        let hands = vision.as_ref().map_or(&[][..], |v| &v.hands[..]);
+        // Where the hands are in this frame, as what is drawn on them must be.
+        let hands: Vec<Hand> = vision.iter().flat_map(|v| v.hands.iter().map(|h| h.caught_up((frame.time - v.time) as f32))).collect();
         let power_set = *lock(&shared.power_settings);
+        if let Some(v) = vision.as_ref().filter(|v| !v.faces.is_empty()) {
+            powers.face(v.time);
+        }
         // A hand making a sign is not starting a power.
-        let drawn = powers.update(hands, mask, frame.time, power_set, (frame.width, frame.height), aspect, !shown || held.is_some() || teaching);
+        let drawn = powers.update(&hands, mask, frame.time, power_set, (frame.width, frame.height), aspect, !shown || held.is_some() || teaching);
         scene.sprites.extend(drawn.sprites);
+        scene.fingers = drawn.fingers;
         scene.aura = drawn.aura;
         scene.flash = scene.flash.max(drawn.flash);
         let status = powers.status();

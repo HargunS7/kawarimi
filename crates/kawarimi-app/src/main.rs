@@ -15,6 +15,8 @@
 //! if not given. The scene `ui` draws the window itself. `--record FILE` keeps what every
 //! frame was drawn from, with the camera (about 80 MB a second) or with one
 //! offline scene, and `--replay FILE DIR [EFFECT]` draws it again: see record.rs.
+//! `--replay-hands FILE DIR [FROM TO]` tracks the hands in a recording again and says how
+//! well powers keep up with them: see hands_replay.rs.
 
 // No console window behind the app on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -25,6 +27,7 @@ mod backdrop;
 mod photo;
 mod effects;
 mod fill;
+mod hands_replay;
 mod install;
 mod light;
 mod offline;
@@ -82,6 +85,17 @@ fn main() -> eframe::Result {
                 let mut path = || args.next().map(PathBuf::from).unwrap_or_default();
                 let (recording, out) = (path(), path());
                 if let Err(e) = record::run(&recording, &out, args.next().and_then(|w| Kind::from_word(&w))) {
+                    eprintln!("replay: {e}");
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            "--replay-hands" => {
+                let mut path = || args.next().map(PathBuf::from).unwrap_or_default();
+                let (recording, out) = (path(), path());
+                let mut second = || args.next().and_then(|s| s.parse::<f64>().ok());
+                let part = second().zip(second());
+                if let Err(e) = hands_replay::run(&recording, &out, &models_dir(), part) {
                     eprintln!("replay: {e}");
                     std::process::exit(1);
                 }

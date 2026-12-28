@@ -7,7 +7,7 @@ use ort::value::TensorRef;
 
 use crate::anchors::{Anchor, ssd_anchors};
 use crate::detection::{DecodeOptions, Detection, decode, weighted_nms};
-use crate::filter::{OneEuro, OneEuroParams};
+use crate::filter::{OneEuro, OneEuroParams, Trail};
 use crate::image::ImageView;
 use crate::model::{AutoPlacement, ModelOptions, ModelPaths, expect_io, load};
 use crate::taught::Shape;
@@ -59,6 +59,10 @@ pub struct Hand {
     /// The pose it is, going by what this person's hands were taught to
     /// look like, when that says.
     pub taught: Option<Shape>,
+    /// How far smoothing has left the landmarks behind the hand, in pixels.
+    pub behind: [f32; 2],
+    /// How the hand moves across the picture, in pixels per second.
+    pub speed: [f32; 2],
 }
 
 /// A finger other than the thumb, by the index of its knuckle; its other
@@ -110,6 +114,22 @@ impl Hand {
         self.two_straight() && self.tips_apart() < SIDE_BY_SIDE && self.outer_folded()
     }
 
+    /// The hand where it is now rather than where its smoothed landmarks
+    /// are, for what is drawn on it. `late` is how many seconds older the
+    /// tracking is than the picture.
+    pub fn caught_up(&self, late: f32) -> Hand {
+        let [dx, dy] = [0, 1].map(|i| self.behind[i] + self.speed[i] * late.clamp(0.0, FURTHEST));
+        let mut hand = self.clone();
+        for p in &mut hand.landmarks {
+            p.x += dx;
+            p.y += dy;
+        }
+        hand.roi.cx += dx;
+        hand.roi.cy += dy;
+        hand.behind = [0.0; 2];
+        hand
+    }
+
     /// The middle of the palm, in image pixels.
     pub fn palm(&self) -> (f32, f32) {
         let (a, b) = (&self.landmarks[joint::WRIST], &self.landmarks[joint::MIDDLE_MCP]);
@@ -123,6 +143,9 @@ impl Hand {
     }
 }
 
+/// The furthest ahead a hand's movement is trusted to go on, in seconds:
+/// longer guesses run past hands that stop.
+const FURTHEST: f32 = 0.05;
 const STRAIGHT: f32 = 0.86;
 const FOLDED: f32 = 0.8;
 /// A V in one of the test photos is 0.40.
@@ -149,13 +172,43 @@ impl Default for HandOptions {
     }
 }
 
+#[derive(Clone)]
 struct Tracked {
     id: u32,
     next_roi: RotatedRect,
     /// For the landmarks, then the world landmarks.
     filters: Box<[OneEuro; 126]>,
+    trail: Trail,
     /// How likely it is a right hand, over the frames it has been followed.
     right: f32,
+    /// Where its knuckles were last seen, when, and their speed per second.
+    at: [f32; 2],
+    time: f64,
+    speed: [f32; 2],
+    /// The way its palm faced, as [`Hand::normal`] has it.
+    normal: [f32; 3],
+}
+
+/// How long a lost hand may take to be found again and still be the same one,
+/// in seconds.
+const MISSING: f64 = 0.4;
+
+impl Tracked {
+    /// Whether a hand found at `at` at `time`, its crop `width` across, is
+    /// likely this one, lost while it went on moving.
+    fn may_be(&self, at: [f32; 2], time: f64, width: f32) -> bool {
+        let gone = time - self.time;
+        let size = self.next_roi.width.max(1.0);
+        if !(0.0..=MISSING).contains(&gone) || !(0.5..2.0).contains(&(width / size)) {
+            return false;
+        }
+        // Anywhere from where it was to somewhat past where it was going.
+        let way = self.speed.map(|v| v * gone as f32 * 2.0);
+        let to = [at[0] - self.at[0], at[1] - self.at[1]];
+        let along = (to[0] * way[0] + to[1] * way[1]) / (way[0] * way[0] + way[1] * way[1]).max(1e-6);
+        let along = along.clamp(0.0, 1.0);
+        (to[0] - way[0] * along).hypot(to[1] - way[1] * along) < 0.9 * size
+    }
 }
 
 /// A hand's size in the metres of its world landmarks, for their smoothing.
@@ -285,6 +338,8 @@ pub struct HandTracker {
     landmark: Session,
     options: HandOptions,
     tracked: Vec<Tracked>,
+    /// Hands lost a moment ago.
+    lost: Vec<Tracked>,
     next_id: u32,
     /// Frames tracked since palm detection last had a turn.
     since_palms: u32,
@@ -306,7 +361,7 @@ impl HandTracker {
     pub fn without_palms(paths: &ModelPaths, model: &ModelOptions, options: HandOptions) -> Result<Self> {
         let landmark = load("hand landmarks", &paths.hand_landmarks, model, AutoPlacement::Efficient)?;
         expect_io("hand landmarks", &landmark, &["input_1"], &["Identity", "Identity_1", "Identity_2", "Identity_3"])?;
-        Ok(Self { palms: None, outcomes: PalmOutcomes::default(), landmark, options, tracked: Vec::new(), next_id: 1, since_palms: u32::MAX, input: Vec::new() })
+        Ok(Self { palms: None, outcomes: PalmOutcomes::default(), landmark, options, tracked: Vec::new(), lost: Vec::new(), next_id: 1, since_palms: u32::MAX, input: Vec::new() })
     }
 
     pub fn options(&self) -> &HandOptions {
@@ -359,6 +414,8 @@ impl HandTracker {
             handedness_score: right.max(1.0 - right),
             roi: *roi,
             taught: None,
+            behind: [0.0; 2],
+            speed: [0.0; 2],
         })
     }
 
@@ -368,7 +425,7 @@ impl HandTracker {
         let mut hands: Vec<Hand> = Vec::new();
         for palm in &palms {
             let hand = self.landmarks_in(img, &palm_roi(palm))?;
-            if hand.presence >= self.options.min_presence && !overlaps_any(&hands, &hand) {
+            if hand.presence >= self.options.min_presence && !overlaps_any(&hands, &hand, true) {
                 hands.push(hand);
             }
         }
@@ -399,8 +456,18 @@ impl HandTracker {
     pub fn track_with(&mut self, img: &ImageView<'_>, time: f64, palms: &[Detection]) -> Result<Vec<Hand>> {
         self.since_palms = self.since_palms.saturating_add(1);
         let max = self.options.max_hands;
-        let mut candidates: Vec<(Option<usize>, RotatedRect)> =
-            self.tracked.iter().enumerate().map(|(i, t)| (Some(i), t.next_roi)).collect();
+        self.lost.retain(|t| (0.0..=MISSING).contains(&(time - t.time)));
+        // Looked for where they are going, or fast ones leave their crops.
+        let mut candidates: Vec<(Option<usize>, RotatedRect)> = self
+            .tracked
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let (dt, most) = ((time - t.time).clamp(0.0, 0.1) as f32, 0.3 * t.next_roi.width);
+                let [dx, dy] = t.speed.map(|v| (v * dt).clamp(-most, most));
+                (Some(i), RotatedRect { cx: t.next_roi.cx + dx, cy: t.next_roi.cy + dy, ..t.next_roi })
+            })
+            .collect();
         for palm in palms {
             let roi = palm_roi(palm);
             let known = candidates.iter().any(|(_, r)| iou(r.bounds(), roi.bounds()) > 0.5);
@@ -412,12 +479,20 @@ impl HandTracker {
         }
 
         let mut hands: Vec<Hand> = Vec::new();
-        let mut tracked = Vec::new();
+        let mut tracked: Vec<Tracked> = Vec::new();
+        let mut found = Vec::new();
         for (prev, roi) in candidates {
-            let mut hand = self.landmarks_in(img, &roi)?;
-            if hand.presence < self.options.min_presence || overlaps_any(&hands, &hand) {
-                if prev.is_none() {
-                    self.outcomes.rejected += 1;
+            found.push((prev, self.landmarks_in(img, &roi)?));
+        }
+        // Those followed already come first, then the surest of the new.
+        found.sort_by(|(a, x), (b, y)| a.is_none().cmp(&b.is_none()).then(if a.is_none() { y.presence.total_cmp(&x.presence) } else { std::cmp::Ordering::Equal }));
+        for (prev, mut hand) in found {
+            let there = hand.presence >= self.options.min_presence;
+            if !there || overlaps_any(&hands, &hand, prev.is_none()) {
+                match prev {
+                    None => self.outcomes.rejected += 1,
+                    Some(i) if !there => self.lost.push(self.tracked[i].clone()),
+                    Some(_) => {}
                 }
                 continue;
             }
@@ -425,25 +500,42 @@ impl HandTracker {
                 self.outcomes.accepted += 1;
             }
             let next_roi = hand_roi_from_landmarks(&hand.landmarks);
+            let normal = hand.normal();
+            let mut flipped = false;
             let seen_right = if hand.handedness == Handedness::Right { hand.handedness_score } else { 1.0 - hand.handedness_score };
-            let (id, mut filters, right) = match prev {
+            let (id, mut filters, mut trail, right) = match prev {
                 Some(i) => {
                     let t = &self.tracked[i];
-                    (t.id, t.filters.clone(), t.right + (seen_right - t.right) * HAND_SAY)
+                    flipped = normal.iter().zip(t.normal).map(|(a, b)| a * b).sum::<f32>() < 0.0;
+                    (t.id, t.filters.clone(), t.trail, t.right + (seen_right - t.right) * HAND_SAY)
                 }
                 None => {
-                    self.next_id = self.next_id.wrapping_add(1).max(1);
-                    (self.next_id, Box::new([OneEuro::default(); 126]), seen_right)
+                    let (at, width) = (knuckles(&hand.landmarks), hand_roi_from_landmarks(&hand.landmarks).width);
+                    let again = self.lost.iter().position(|t| t.may_be(at, time, width)).map(|i| self.lost.remove(i));
+                    let (id, right) = match again {
+                        Some(t) => (t.id, t.right + (seen_right - t.right) * HAND_SAY),
+                        None => {
+                            self.next_id = self.next_id.wrapping_add(1).max(1);
+                            (self.next_id, seen_right)
+                        }
+                    };
+                    (id, Box::new([OneEuro::default(); 126]), Trail::default(), right)
                 }
             };
             hand.handedness = if right > 0.5 { Handedness::Right } else { Handedness::Left };
             hand.handedness_score = right.max(1.0 - right);
+            let scale = next_roi.width;
+            let seen = knuckles(&hand.landmarks);
             if let Some(p) = &self.options.smoothing {
-                let scale = next_roi.width;
                 for (k, lm) in hand.landmarks.iter_mut().enumerate() {
                     lm.x = filters[3 * k].filter(lm.x, time, scale, p);
                     lm.y = filters[3 * k + 1].filter(lm.y, time, scale, p);
                     lm.z = filters[3 * k + 2].filter(lm.z, time, scale, p);
+                }
+                // Faster than a hand turns: seen edge on, the model takes its
+                // palm for its back. Nothing between the two is of use.
+                if flipped {
+                    filters[63..].fill(OneEuro::default());
                 }
                 for (k, lm) in hand.world.iter_mut().enumerate() {
                     lm.x = filters[63 + 3 * k].filter(lm.x, time, WORLD_SIZE, p);
@@ -451,8 +543,10 @@ impl HandTracker {
                     lm.z = filters[65 + 3 * k].filter(lm.z, time, WORLD_SIZE, p);
                 }
             }
+            (hand.behind, hand.speed) = trail.see(seen, knuckles(&hand.landmarks), time, scale);
             hand.id = id;
-            tracked.push(Tracked { id, next_roi, filters, right });
+            let speed = hand.speed;
+            tracked.push(Tracked { id, next_roi, filters, trail, right, at: seen, time, speed, normal });
             hands.push(hand);
         }
         self.tracked = tracked;
@@ -467,6 +561,7 @@ impl HandTracker {
     /// Forgets tracked hands, e.g. after the camera changes.
     pub fn reset(&mut self) {
         self.tracked.clear();
+        self.lost.clear();
         self.since_palms = u32::MAX;
     }
 }
@@ -485,19 +580,81 @@ pub fn palm_roi(palm: &Detection) -> RotatedRect {
     rect.shift_square_scale(0.0, -0.5, 2.6)
 }
 
+/// The middle of the wrist and knuckles, which move as one, unlike fingers.
+fn knuckles(lm: &[Landmark; 21]) -> [f32; 2] {
+    let of = [joint::WRIST, joint::INDEX_MCP, joint::MIDDLE_MCP, joint::RING_MCP, joint::PINKY_MCP].map(|i| lm[i]);
+    [of.iter().map(|p| p.x).sum::<f32>() / 5.0, of.iter().map(|p| p.y).sum::<f32>() / 5.0]
+}
+
 fn landmark_bounds(lm: &[Landmark; 21]) -> (f32, f32, f32, f32) {
     lm.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| (b.0.min(p.x), b.1.min(p.y), b.2.max(p.x), b.3.max(p.y)))
 }
 
+/// Joints this near each other on average, in crop widths, are one hand's:
+/// more so for one `NEW` to the picture, unless it is surely the other hand,
+/// as when two are cupped together.
+const TWICE: f32 = 0.14;
+const NEW: f32 = 0.35;
+
 /// Whether `hand` is a second find of a hand already in `hands`.
-fn overlaps_any(hands: &[Hand], hand: &Hand) -> bool {
+fn overlaps_any(hands: &[Hand], hand: &Hand, new: bool) -> bool {
     let b = landmark_bounds(&hand.landmarks);
-    hands.iter().any(|h| iou(landmark_bounds(&h.landmarks), b) > 0.5)
+    hands.iter().any(|h| {
+        let other = h.handedness != hand.handedness && hand.handedness_score > 0.9;
+        let near = if new && !other { NEW } else { TWICE };
+        // Two crops of one hand can come out different sizes, but joint for
+        // joint they lie close.
+        let apart = h.landmarks.iter().zip(&hand.landmarks).map(|(p, q)| (p.x - q.x).hypot(p.y - q.y)).sum::<f32>() / 21.0;
+        iou(landmark_bounds(&h.landmarks), b) > 0.5 || apart < near * h.size().max(hand.size())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rect(at: [f32; 2], width: f32) -> RotatedRect {
+        RotatedRect { cx: at[0], cy: at[1], width, height: width, angle: 0.0 }
+    }
+
+    #[test]
+    fn a_lost_hand_is_known_again_along_its_way() {
+        let lost = Tracked {
+            id: 1,
+            next_roi: rect([400.0, 400.0], 200.0),
+            filters: Box::new(std::array::from_fn(|_| OneEuro::default())),
+            trail: Trail::default(),
+            right: 1.0,
+            at: [400.0, 400.0],
+            time: 1.0,
+            speed: [2000.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+        };
+        assert!(lost.may_be([900.0, 420.0], 1.2, 220.0), "further on");
+        assert!(lost.may_be([410.0, 400.0], 1.2, 200.0), "stopped");
+        assert!(!lost.may_be([900.0, 420.0], 1.6, 220.0), "too late");
+        assert!(!lost.may_be([900.0, 420.0], 1.2, 80.0), "another size");
+        assert!(!lost.may_be([600.0, 700.0], 1.2, 200.0), "off its way");
+    }
+
+    /// Joints spread over `size` pixels from `at`.
+    fn spread(at: [f32; 2], size: f32, side: Handedness, score: f32) -> Hand {
+        let landmarks = std::array::from_fn(|i| Landmark { x: at[0] + (i % 5) as f32 / 5.0 * size, y: at[1] + (i / 5) as f32 / 5.0 * size, z: 0.0 });
+        Hand { id: 0, landmarks, world: landmarks, presence: 1.0, handedness: side, handedness_score: score, roi: rect(at, size), taught: None, behind: [0.0; 2], speed: [0.0; 2] }
+    }
+
+    #[test]
+    fn one_hand_is_not_found_twice_but_cupped_ones_are_two() {
+        use Handedness::{Left, Right};
+        let known = [spread([400.0, 400.0], 200.0, Right, 0.98)];
+        let beside = |side, score| spread([450.0, 440.0], 200.0, side, score);
+        assert!(overlaps_any(&known, &spread([405.0, 400.0], 200.0, Left, 0.99), true), "the same place");
+        assert!(overlaps_any(&known, &beside(Right, 0.98), true));
+        assert!(overlaps_any(&known, &beside(Left, 0.6), true), "not surely the other");
+        assert!(!overlaps_any(&known, &beside(Left, 0.98), true));
+        assert!(!overlaps_any(&known, &beside(Right, 0.98), false), "followed already");
+        assert!(!overlaps_any(&known, &spread([700.0, 400.0], 200.0, Right, 0.98), true));
+    }
 
     #[test]
     fn a_dim_input_is_lifted_and_a_lit_one_left_alone() {

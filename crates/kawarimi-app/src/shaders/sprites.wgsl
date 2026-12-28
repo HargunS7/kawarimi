@@ -425,6 +425,39 @@ fn bird_color(p: vec2<f32>, b: vec3<f32>, seed: f32, px: f32) -> vec3<f32> {
     return c;
 }
 
+// How much of the picture at `at`, in height units, is a finger in front of
+// an energy ball. The bones say roughly where fingers are, and the picture
+// where they end: round a bone, what has its colour is finger too.
+fn finger(at: vec2<f32>) -> f32 {
+    let size = vec2<f32>(params.aspect, 1.0);
+    var cover = 0.0;
+    var here = vec3<f32>(-1.0);
+    for (var i = 0; i < i32(params.fingers); i++) {
+        let ends = params.bones[2 * i];
+        let more = params.bones[2 * i + 1];
+        let along = ends.zw - ends.xy;
+        let k = clamp(dot(at - ends.xy, along) / max(dot(along, along), 1e-8), 0.0, 1.0);
+        let axis = ends.xy + k * along;
+        let d = distance(at, axis) / max(more.x, 1e-5);
+        let front = mix(more.y, more.z, k);
+        if d > 1.6 || front <= cover {
+            continue;
+        }
+        if here.x < 0.0 {
+            here = sqrt(textureSampleLevel(camera_tex, linear_sampler, at / size, 0.0).rgb);
+        }
+        let skin = sqrt(textureSampleLevel(camera_tex, linear_sampler, axis / size, 0.0).rgb);
+        let alike = 1.0 - smoothstep(0.07, 0.16, distance(here, skin));
+        let c = max(1.0 - smoothstep(0.55, 0.85, d), alike * (1.0 - smoothstep(1.2, 1.6, d)));
+        cover = max(cover, c * front);
+    }
+    if cover <= 0.0 {
+        return 0.0;
+    }
+    // Only where someone is.
+    return cover * smoothstep(0.1, 0.45, textureSampleLevel(mask_tex, linear_sampler, at / size, 0.0).r);
+}
+
 struct SpriteFsOut {
     @location(0) preview: vec4<f32>,
     @location(1) program: vec4<f32>,
@@ -475,6 +508,9 @@ fn fs_sprite(in: SpriteOut) -> SpriteFsOut {
             light = vec4<f32>(bolt_light(in.local, in.extra.x, in.extra.y, seed, in.px), 0.0);
         } else if kind < 7.5 {
             light = orb(in.local, phase, in.extra.x, seed, in.px);
+            if in.extra.y > 0.5 {
+                light *= 1.0 - 0.94 * finger(in.pos.xy / params.out_height);
+            }
         } else if kind < 8.5 {
             light = beam(in.local, in.extra.x, phase, seed);
         } else if kind < 9.5 {

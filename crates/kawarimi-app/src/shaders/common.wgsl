@@ -42,9 +42,9 @@ struct Params {
     flash: f32,
     // How strong the flames round the person are, 0..1.
     aura: f32,
-    // Keep the colours below where the CPU side has them.
-    pad1: f32,
-    pad2: f32,
+    // How many bones there are in `bones`.
+    fingers: f32,
+    pad: f32,
     // Linear colour the person turns just before dissolving.
     edge_color: vec4<f32>,
     // Linear colour of the line at the front, added on top.
@@ -54,6 +54,10 @@ struct Params {
     // For each light, where it is (height units) and how far it reaches,
     // then its linear colour times its strength (src/light.rs).
     lights: array<vec4<f32>, 8>,
+    // Fingers that may be in front of an energy ball (`Bone` in
+    // src/effects/mod.rs): for each bone its two ends, in height units, then
+    // half its width and how surely each end is in front.
+    bones: array<vec4<f32>, 60>,
 };
 
 @group(0) @binding(0) var camera_tex: texture_2d<f32>;

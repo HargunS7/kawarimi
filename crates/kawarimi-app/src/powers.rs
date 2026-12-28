@@ -14,7 +14,7 @@ use std::f32::consts::{PI, TAU};
 use kawarimi_vision::hands::joint;
 use kawarimi_vision::{Finger, Hand, PersonMask, Shape};
 
-use crate::effects::{ORB_SPHERE, ORB_THUNDER, ORB_WAVE, Rng, SPRITE_ARC, SPRITE_BEAM, SPRITE_EMBER, SPRITE_ORB, Sprite};
+use crate::effects::{Bone, ORB_SPHERE, ORB_THUNDER, ORB_WAVE, Rng, SPRITE_ARC, SPRITE_BEAM, SPRITE_EMBER, SPRITE_ORB, Sprite};
 use crate::poses::{self, Held, Pose};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +73,12 @@ const PUSH_FROM: f64 = 0.3;
 /// How long a blast lasts, and the wait before another can gather.
 const BLAST: f64 = 1.4;
 const AFTER_BLAST: f64 = 0.8;
+/// How long a hand may be missed before what is on it starts to go.
+const BLINK: f64 = 0.12;
+/// How long after a face was seen, a hand far away may still start a power.
+const FACE_KEPT: f64 = 0.7;
+/// How big a hand's crop is, in picture heights, when it is near the camera.
+const NEAR: f32 = 0.24;
 /// How long pressing a power's button plays it for.
 const DEMO: f64 = 3.2;
 /// The drawing's clock starts over this often. The camera's counts from when
@@ -120,13 +126,29 @@ fn fist(hand: &Hand) -> bool {
 /// How far up or down a palm has to face, 1 being straight.
 const TILT: f32 = 0.5;
 
-/// Flat and open, the palm up. `kept` is looser, for one already going.
-fn palm_up(hand: &Hand, kept: bool) -> bool {
+/// Flat and open, the palm up. `kept` is for one already going: it may be
+/// tipped to any side and closed round what it holds, until it turns over,
+/// drops or makes a fist. `palm` is the way it faces.
+fn palm_up(hand: &Hand, palm: [f32; 3], kept: bool) -> bool {
     match hand.taught {
-        Some(shape) => shape == Shape::PalmUp,
-        None if kept => hand.facing()[1] < -0.35 && !fist(hand),
-        None => hand.facing()[1] < -TILT && out(hand, 0.72) >= 3,
+        Some(Shape::PalmUp) => true,
+        Some(Shape::Fist | Shape::PalmDown) => false,
+        Some(_) if !kept => false,
+        _ if kept => {
+            let down = palm[1];
+            down < TURNED_OVER && !fist(hand) && !(down > -0.35 && fall(hand) > 0.7)
+        }
+        _ => palm[1] < -TILT && out(hand, 0.84) >= 3,
     }
+}
+
+/// How far down a palm has to face to drop what it holds.
+const TURNED_OVER: f32 = 0.65;
+
+/// How nearly straight down a hand points in the picture, 1 being so.
+fn fall(hand: &Hand) -> f32 {
+    let (from, to) = (at(hand, joint::WRIST), at(hand, joint::MIDDLE_TIP));
+    (to[1] - from[1]) / dist(from, to).max(1.0)
 }
 
 /// Flat and open, the palm down.
@@ -139,12 +161,12 @@ fn palm_down(hand: &Hand) -> bool {
 
 /// Held down with the fingers spread.
 fn pointing_down(hand: &Hand, kept: bool) -> bool {
-    let (from, to) = (at(hand, joint::WRIST), at(hand, joint::MIDDLE_TIP));
-    let down = (to[1] - from[1]) / dist(from, to).max(1.0);
+    let down = fall(hand);
     let spread = dist(at(hand, joint::INDEX_TIP), at(hand, joint::PINKY_TIP)) / scale(hand);
     // A hand laid flat, its fingers toward the camera, hangs down in the
     // picture too, but is not held down.
-    if kept { down > 0.55 && !fist(hand) && hand.taught != Some(Shape::PalmDown) } else { down > 0.82 && out(hand, 0.7) >= 3 && spread > 0.75 && !palm_down(hand) }
+    let laid = matches!(hand.taught, Some(Shape::PalmDown | Shape::PalmUp));
+    if kept { down > 0.55 && !fist(hand) && !laid } else { down > 0.82 && out(hand, 0.7) >= 3 && spread > 0.75 && !palm_down(hand) && !palm_up(hand, hand.facing(), false) }
 }
 
 /// Wrists touching, fingers opening away from each other.
@@ -171,7 +193,7 @@ pub fn reading(hand: &Hand) -> &'static str {
         "Two fingers"
     } else if fist(hand) {
         "Fist"
-    } else if palm_up(hand, false) {
+    } else if palm_up(hand, hand.facing(), false) {
         "Palm up"
     } else if palm_down(hand) {
         // Before pointing down: with its fingers toward the camera, a hand
@@ -195,11 +217,78 @@ pub fn reading(hand: &Hand) -> &'static str {
 /// Where a hand is in the picture, in height units.
 #[derive(Clone, Copy, Debug, Default)]
 struct Place {
+    /// Which hand it is, while it is tracked.
+    id: u32,
+    /// The middle of the palm.
     at: [f32; 2],
     /// A palm's length.
     size: f32,
+    /// The way the palm faces: right, down, away from the camera.
+    palm: [f32; 3],
+    joints: [[f32; 2]; 21],
+    /// How far each joint is behind the middle of the palm, in palm lengths.
+    depth: [f32; 21],
+}
+
+impl Place {
     /// The wrist and the five fingertips.
-    tips: [[f32; 2]; 6],
+    fn tips(&self) -> [[f32; 2]; 6] {
+        [joint::WRIST, joint::THUMB_TIP, joint::INDEX_TIP, joint::MIDDLE_TIP, joint::RING_TIP, joint::PINKY_TIP].map(|i| self.joints[i])
+    }
+}
+
+/// A place that keeps up with a hand. The hand's points come smoothed, so it
+/// is put straight on them: smoothing it again only leaves it behind. When
+/// the hand was lost for a moment, or is another one, it glides there.
+#[derive(Default)]
+struct Follow {
+    place: Place,
+    /// What is left of a glide.
+    off: [f32; 2],
+    missed: bool,
+    /// How fast it goes, per second.
+    speed: [f32; 2],
+}
+
+impl Follow {
+    /// `anew` puts it on the hand at once.
+    fn to(&mut self, p: Place, anew: bool, dt: f32) {
+        if anew {
+            *self = Self { place: p, ..Self::default() };
+            return;
+        }
+        if self.missed || p.id != self.place.id {
+            self.off = [0, 1].map(|i| self.place.at[i] - p.at[i]);
+        }
+        self.missed = false;
+        self.off = self.off.map(|v| v * (-dt * 25.0).exp());
+        let was = self.place;
+        let shift = |q: [f32; 2]| [q[0] + self.off[0], q[1] + self.off[1]];
+        if dt > 0.0 {
+            let (now, k) = (shift(p.at), 1.0 - (-dt * 30.0).exp());
+            self.speed = [0, 1].map(|i| self.speed[i] + ((now[i] - was.at[i]) / dt - self.speed[i]) * k);
+        }
+        // Size and tilt only wobble if they follow every frame.
+        let ease = |was: f32, now: f32, rate: f32| was + (now - was) * (1.0 - (-dt * rate).exp());
+        self.place = Place {
+            at: shift(p.at),
+            size: ease(was.size, p.size, 25.0),
+            palm: [0, 1, 2].map(|i| ease(was.palm[i], p.palm[i], 14.0)),
+            joints: p.joints.map(shift),
+            ..p
+        };
+    }
+
+    /// Goes on the way it was going, slowing, while the hand is not found.
+    fn coast(&mut self, dt: f32) {
+        self.missed = true;
+        self.speed = self.speed.map(|v| v * (-dt * 9.0).exp());
+        for q in std::iter::once(&mut self.place.at).chain(&mut self.place.joints) {
+            for i in [0, 1] {
+                q[i] += self.speed[i] * dt;
+            }
+        }
+    }
 }
 
 /// Turns image pixels into height units.
@@ -219,8 +308,16 @@ impl Space {
     }
 
     fn place(&self, hand: &Hand) -> Place {
-        let tips = [joint::WRIST, joint::THUMB_TIP, joint::INDEX_TIP, joint::MIDDLE_TIP, joint::RING_TIP, joint::PINKY_TIP];
-        Place { at: self.q(palm(hand)), size: self.length(scale(hand)), tips: tips.map(|i| self.q(at(hand, i))) }
+        let (a, b) = (hand.world[joint::WRIST], hand.world[joint::MIDDLE_MCP]);
+        let long = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt().max(1e-6);
+        Place {
+            id: hand.id,
+            at: self.q(palm(hand)),
+            size: self.length(scale(hand)),
+            palm: hand.facing(),
+            joints: std::array::from_fn(|i| self.q(at(hand, i))),
+            depth: hand.world.map(|p| (p.z - (a.z + b.z) / 2.0) / long),
+        }
     }
 }
 
@@ -230,32 +327,40 @@ struct Anchor {
     /// Since when the pose has been seen, before it takes.
     since: Option<f64>,
     seen: Option<f64>,
+    /// The way the palm it is on last faced.
+    palm: Option<[f32; 3]>,
     on: bool,
     /// How far in it has faded, 0..1.
     level: f32,
-    place: Place,
+    follow: Follow,
 }
 
 impl Anchor {
-    fn see(&mut self, found: Option<Place>, now: f64, hold: f64, gap: f64, dt: f32) {
-        let lost = self.seen.is_none_or(|t| now - t > gap);
+    /// `still` is the hand it is on, if that is in the picture though not in
+    /// the pose.
+    fn see(&mut self, found: Option<Place>, still: Option<Place>, now: f64, hold: f64, gap: f64, dt: f32) {
+        // A pose not taken yet has to be held, not come and go.
+        let gap = if self.on { gap } else { gap.min(BLINK) };
+        let away = self.seen.map_or(f64::MAX, |t| now - t);
+        let lost = away > gap;
         if let Some(p) = found {
-            // Close behind the hand, without its jitter; a new one, where it
-            // is.
-            let k = if lost && self.level == 0.0 { 1.0 } else { 1.0 - (-dt * 25.0).exp() };
-            for i in 0..2 {
-                self.place.at[i] += (p.at[i] - self.place.at[i]) * k;
-            }
-            self.place.size += (p.size - self.place.size) * k;
-            self.place.tips = p.tips;
+            self.follow.to(p, lost && self.level == 0.0, dt);
             self.seen = Some(now);
             let since = *self.since.get_or_insert(now);
             self.on |= now - since >= hold;
-        } else if lost {
-            self.on = false;
-            self.since = None;
+        } else {
+            match still {
+                Some(p) => self.follow.to(p, false, dt),
+                None => self.follow.coast(dt),
+            }
+            if lost {
+                self.on = false;
+                self.since = None;
+            }
         }
-        self.level = if self.on { (self.level + dt / 0.2).min(1.0) } else { (self.level - dt / 0.25).max(0.0) };
+        // With no hand under it, it is soon gone from sight, and as soon back.
+        let bare = found.is_none() && still.is_none() && away > BLINK;
+        self.level = if self.on && !bare { (self.level + dt / 0.2).min(1.0) } else { (self.level - dt / 0.25).max(0.0) };
     }
 
     /// How much of the holding is done, before it takes.
@@ -263,12 +368,33 @@ impl Anchor {
         self.since.filter(|_| !self.on).map(|since| ((now - since) / hold) as f32)
     }
 
+    /// The way the palm of `hand` faces. Edge on, the model may take the palm
+    /// for the back; but no hand turns over from one frame to the next, so
+    /// while this is held in it, that is not believed.
+    fn facing(&self, hand: &Hand) -> [f32; 3] {
+        let palm = hand.facing();
+        match self.palm {
+            Some(was) if self.on && palm[1] > -0.35 && palm.iter().zip(was).map(|(a, b)| a * b).sum::<f32>() < 0.0 => palm.map(|v| -v),
+            _ => palm,
+        }
+    }
+
+    /// The hand it is on, whatever that is doing.
+    fn under(&self, hands: &[Hand], space: Space) -> Option<Place> {
+        hands.iter().find(|h| self.on && h.id == self.follow.place.id).map(|h| space.place(h))
+    }
+
     /// The hand in the pose this frame: once going, the one nearest.
     fn pick<'a>(&self, hands: &'a [Hand], space: Space, fits: impl Fn(&Hand, bool) -> bool) -> Option<&'a Hand> {
         hands
             .iter()
-            .filter(|h| fits(h, self.on))
-            .min_by(|a, b| dist(space.q(palm(a)), self.place.at).total_cmp(&dist(space.q(palm(b)), self.place.at)))
+            // Loosely only the hand it is on: any other has to do the pose.
+            .filter(|h| fits(h, self.on && h.id == self.follow.place.id))
+            .min_by(|a, b| {
+                let far = |h: &Hand| (h.id != self.follow.place.id, dist(space.q(palm(h)), self.follow.place.at));
+                let ((p, x), (q, y)) = (far(a), far(b));
+                p.cmp(&q).then(x.total_cmp(&y))
+            })
     }
 }
 
@@ -296,6 +422,8 @@ enum Wave {
 #[derive(Default)]
 pub struct Drawn {
     pub sprites: Vec<Sprite>,
+    /// Fingers that may be in front of an energy ball.
+    pub fingers: Vec<Bone>,
     pub aura: f32,
     pub flash: f32,
 }
@@ -317,11 +445,14 @@ pub struct Powers {
     aura: Anchor,
     wave: Wave,
     /// Where the wave is, and when its hands were last seen.
-    wave_at: Place,
+    wave_at: Follow,
     wave_seen: f64,
+    wave_hands: Vec<Place>,
     last: Option<f64>,
     after_blast: f64,
     demo: Option<(Power, f64)>,
+    /// When a face was last seen.
+    face: Option<f64>,
     status: Status,
 }
 
@@ -329,6 +460,12 @@ impl Powers {
     /// Plays a power for a few seconds with made-up hands, to show it.
     pub fn demo(&mut self, power: Power, now: f64) {
         *self = Self { demo: Some((power, now)), ..Self::default() };
+    }
+
+    /// Says a face is in the picture at `now`. Without one of late, only
+    /// hands near the camera start anything.
+    pub fn face(&mut self, now: f64) {
+        self.face = Some(now);
     }
 
     pub fn status(&self) -> Status {
@@ -360,22 +497,32 @@ impl Powers {
 
         // Two hands close together belong to the wave, not to one-hand poses.
         let paired = matches!(hands, [a, b, ..] if together(a, b));
-        let gathering = !matches!(self.wave, Wave::Idle);
-        let single = |power: Power| on[power as usize] && !paired && !gathering;
+        // Going already, a power gives way only once the wave gathers: one
+        // hand is seen as two at times.
+        let (idle, arming) = (matches!(self.wave, Wave::Idle), matches!(self.wave, Wave::Arming { .. }));
+        let single = |power: Power, going: bool| on[power as usize] && !paired && (idle || (arming && going));
+        // Someone walking about, their hands swinging far from the camera and
+        // their face turned away, is not striking a pose.
+        let faced = self.demo.is_some() || self.face.is_some_and(|t| (0.0..FACE_KEPT).contains(&(now - t)));
+        let gap = if idle || arming { GAP } else { 0.0 };
+        let posing = |h: &Hand| faced || h.size() > NEAR * frame.1 as f32;
 
-        let found = self.sphere.pick(hands, space, palm_up).filter(|_| single(Power::Sphere)).map(|h| space.place(h));
-        self.sphere.see(found, now, HOLD, GAP, dt);
-        let found = self.thunder.pick(hands, space, pointing_down).filter(|_| single(Power::Thunder)).map(|h| space.place(h));
-        self.thunder.see(found, now, HOLD, GAP, dt);
+        let found = self.sphere.pick(hands, space, |h, kept| palm_up(h, self.sphere.facing(h), kept) && (kept || posing(h)));
+        let found = found.filter(|_| single(Power::Sphere, self.sphere.on)).map(|h| Place { palm: self.sphere.facing(h), ..space.place(h) });
+        self.sphere.palm = hands.iter().find(|h| h.id == self.sphere.follow.place.id).map(|h| self.sphere.facing(h)).or(self.sphere.palm);
+        self.sphere.see(found, self.sphere.under(hands, space), now, HOLD, gap, dt);
+        let found = self.thunder.pick(hands, space, |h, kept| pointing_down(h, kept) && (kept || posing(h)));
+        let found = found.filter(|_| single(Power::Thunder, self.thunder.on)).map(|h| space.place(h));
+        self.thunder.see(found, self.thunder.under(hands, space), now, HOLD, gap, dt);
 
         let found = match hands {
-            [a, b, ..] if on[Power::Aura as usize] && !paired && fist(a) && fist(b) => Some(midway(space.place(a), space.place(b))),
+            [a, b, ..] if on[Power::Aura as usize] && !paired && fist(a) && fist(b) && (self.aura.on || (posing(a) && posing(b))) => Some(midway(space.place(a), space.place(b))),
             // Going on: fists stay half closed, and one may leave the picture.
             [h, ..] if self.aura.on && hands.iter().all(|h| out(h, 0.85) < 2) => Some(space.place(h)),
             _ => None,
         };
-        self.aura.see(found, now, AURA_HOLD, AURA_GAP, dt);
-        self.see_wave(hands, space, now, on[Power::Wave as usize]);
+        self.aura.see(found, None, now, AURA_HOLD, AURA_GAP, dt);
+        self.see_wave(hands, space, now, on[Power::Wave as usize], dt);
 
         let mut drawn = Drawn { aura: self.aura.level, ..Drawn::default() };
         let clock = now % CLOCK;
@@ -383,29 +530,41 @@ impl Powers {
             sparks(&mut drawn.sprites, mask, aspect, clock, self.aura.level);
         }
         if self.sphere.level > 0.0 {
-            sphere(&mut drawn.sprites, &self.sphere, clock);
+            sphere(&mut drawn, &self.sphere, clock);
         }
         if self.thunder.level > 0.0 {
             thunder(&mut drawn.sprites, &self.thunder, clock);
         }
         match self.wave {
-            Wave::Charging { since, .. } => charging(&mut drawn.sprites, self.wave_at, ((now - since) / CHARGE).min(1.0) as f32, clock),
+            Wave::Charging { since, .. } => {
+                let ball = self.wave_at.place;
+                charging(&mut drawn.sprites, ball, ((now - since) / CHARGE).min(1.0) as f32, clock);
+                for hand in &self.wave_hands {
+                    let off = dist(hand.at, ball.at) / hand.size.max(1e-6);
+                    fingers(&mut drawn.fingers, hand, hand.palm[2] * off.clamp(0.3, 1.0));
+                }
+            }
             Wave::Firing { since } => {
                 let age = (now - since) as f32;
                 // Out of the hands and over the whole picture.
                 let grown = 1.0 - (1.0 - (age / 0.35).min(1.0)).powi(3);
-                let size = self.wave_at.size * 2.0 + (1.7 - self.wave_at.size * 2.0).max(0.0) * grown;
-                drawn.sprites.push(Sprite { pos: self.wave_at.at, size, alpha: 1.0, phase: clock as f32, kind: SPRITE_BEAM, seed: 0.4, extra: [age / BLAST as f32, 0.0], ..Sprite::default() });
+                let from = self.wave_at.place;
+                let size = from.size * 2.0 + (1.7 - from.size * 2.0).max(0.0) * grown;
+                drawn.sprites.push(Sprite { pos: from.at, size, alpha: 1.0, phase: clock as f32, kind: SPRITE_BEAM, seed: 0.4, extra: [age / BLAST as f32, 0.0], ..Sprite::default() });
                 // One flash as it goes off, never more.
                 drawn.flash = 0.45 * (-age * 7.0).exp() * (age / 0.05).min(1.0);
             }
             _ => {}
         }
+        if self.demo.is_some() {
+            // There are no fingers in the picture.
+            drawn.fingers.clear();
+        }
         self.status = self.sum_up(now, aspect);
         drawn
     }
 
-    fn see_wave(&mut self, hands: &[Hand], space: Space, now: f64, on: bool) {
+    fn see_wave(&mut self, hands: &[Hand], space: Space, now: f64, on: bool, dt: f32) {
         let gathering = matches!(self.wave, Wave::Charging { .. });
         // Where the hands cup, or, while gathering, still hold.
         let found = match hands {
@@ -413,31 +572,37 @@ impl Powers {
                 let (p, q) = (space.place(a), space.place(b));
                 // Between the palms, toward the fingers that hold it.
                 let mut mid = midway(p, q);
-                mid.at = [0, 1].map(|i| (p.at[i] + q.at[i] + p.tips[3][i] + q.tips[3][i]) / 4.0);
+                let tip = joint::MIDDLE_TIP;
+                mid.at = [0, 1].map(|i| (p.at[i] + q.at[i] + p.joints[tip][i] + q.joints[tip][i]) / 4.0);
                 Some((mid, pushing(a) && pushing(b)))
             }
             // Pressed together they often track as one.
-            [h] if on && gathering && dist(space.q(palm(h)), self.wave_at.at) < 2.0 * self.wave_at.size => {
-                let mut p = self.wave_at;
-                p.size = space.length(scale(h));
-                Some((p, false))
+            [h] if on && gathering && dist(space.q(palm(h)), self.wave_at.place.at) < 2.0 * self.wave_at.place.size => {
+                Some((Place { size: space.length(scale(h)), ..self.wave_at.place }, false))
             }
             _ => None,
         };
         if let Some((p, _)) = found {
-            let k = if matches!(self.wave, Wave::Idle) { 1.0 } else { 0.5 };
             if !matches!(self.wave, Wave::Firing { .. }) {
-                self.wave_at.at = [0, 1].map(|i| self.wave_at.at[i] + (p.at[i] - self.wave_at.at[i]) * k);
-                self.wave_at.size += (p.size - self.wave_at.size) * k;
+                if hands.len() > 1 {
+                    self.wave_at.to(p, matches!(self.wave, Wave::Idle), dt);
+                } else {
+                    // Where between the hands it is cannot be told from one.
+                    self.wave_at.place.size += (p.size - self.wave_at.place.size) * (1.0 - (-dt * 25.0).exp());
+                    self.wave_at.missed = true;
+                }
+                self.wave_hands = hands.iter().take(2).map(|h| space.place(h)).collect();
             }
             self.wave_seen = now;
+        } else {
+            self.wave_at.missed = true;
         }
         let lost = now - self.wave_seen > GAP + 0.15;
         self.wave = match self.wave {
             Wave::Idle if found.is_some() && now >= self.after_blast => Wave::Arming { since: now },
             Wave::Arming { .. } if lost => Wave::Idle,
             Wave::Arming { since } if now - since >= CUP_HOLD => match found {
-                Some((_, push)) => Wave::Charging { since: now, usual: self.wave_at.size, faced: push },
+                Some((_, push)) => Wave::Charging { since: now, usual: self.wave_at.place.size, faced: push },
                 None => Wave::Arming { since },
             },
             Wave::Charging { .. } if lost => Wave::Idle,
@@ -464,17 +629,17 @@ impl Powers {
             status.charge = ((now - since) / CHARGE).min(1.0) as f32;
         }
         let waiting = match self.wave {
-            Wave::Arming { since } => Some((Power::Wave, ((now - since) / CUP_HOLD) as f32, picture(self.wave_at.at))),
+            Wave::Arming { since } => Some((Power::Wave, ((now - since) / CUP_HOLD) as f32, picture(self.wave_at.place.at))),
             _ => None,
         };
-        let one = |a: &Anchor, power, hold| a.arming(now, hold).map(|k| (power, k, picture(a.place.at)));
+        let one = |a: &Anchor, power, hold| a.arming(now, hold).map(|k| (power, k, picture(a.follow.place.at)));
         status.arming = waiting.or_else(|| one(&self.sphere, Power::Sphere, HOLD)).or_else(|| one(&self.thunder, Power::Thunder, HOLD)).or_else(|| one(&self.aura, Power::Aura, AURA_HOLD));
         status
     }
 }
 
 fn midway(a: Place, b: Place) -> Place {
-    Place { at: [0, 1].map(|i| (a.at[i] + b.at[i]) / 2.0), size: (a.size + b.size) / 2.0, tips: a.tips }
+    Place { at: [0, 1].map(|i| (a.at[i] + b.at[i]) / 2.0), size: (a.size + b.size) / 2.0, id: a.id ^ b.id, ..a }
 }
 
 /// Hands for showing a power with no one's in view, `t` seconds in.
@@ -513,7 +678,9 @@ fn arc(a: [f32; 2], b: [f32; 2], seed: f32, alpha: f32) -> Sprite {
 }
 
 fn orb(at: [f32; 2], radius: f32, palette: f32, alpha: f32, now: f64) -> Sprite {
-    Sprite { pos: at, size: (radius / ORB_R).max(1e-3), alpha, phase: now as f32, kind: SPRITE_ORB, seed: 0.3 + palette * 0.2, extra: [palette, 0.0], ..Sprite::default() }
+    // Lightning is held in the fingers, not behind them.
+    let behind = if palette == ORB_THUNDER { 0.0 } else { 1.0 };
+    Sprite { pos: at, size: (radius / ORB_R).max(1e-3), alpha, phase: now as f32, kind: SPRITE_ORB, seed: 0.3 + palette * 0.2, extra: [palette, behind], ..Sprite::default() }
 }
 
 /// A blue or gold speck of light.
@@ -521,12 +688,37 @@ fn speck(at: [f32; 2], size: f32, alpha: f32, gold: bool, seed: f32) -> Sprite {
     Sprite { pos: at, size, alpha: alpha.clamp(0.0, 1.0), kind: SPRITE_EMBER, seed, extra: [if gold { 0.95 } else { -1.0 }, 0.0], ..Sprite::default() }
 }
 
-/// The ball over an open palm, with motes circling it.
-fn sphere(sprites: &mut Vec<Sprite>, a: &Anchor, now: f64) {
+/// How far off the palm the middle of its ball is, in palm lengths.
+const OFF_PALM: f32 = 0.82;
+
+/// The bones of a hand's fingers, for those that reach in front of a ball
+/// whose middle is `ball` palm lengths behind the middle of the palm.
+fn fingers(bones: &mut Vec<Bone>, p: &Place, ball: f32) {
+    // Not all at once, as depth from one camera is only roughly right.
+    let front = |i: usize| {
+        let k = ((ball - p.depth[i] - 0.1) / 0.35).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    for first in [1, joint::INDEX_MCP, joint::MIDDLE_MCP, joint::RING_MCP, joint::PINKY_MCP] {
+        for i in first..first + 3 {
+            let front = [front(i), front(i + 1)];
+            if front != [0.0; 2] {
+                bones.push(Bone { from: p.joints[i], to: p.joints[i + 1], radius: p.size * if first == 1 { 0.125 } else { 0.105 }, front, pad: 0.0 });
+            }
+        }
+    }
+}
+
+/// The ball over an open palm, on the side the palm faces, with motes
+/// circling it.
+fn sphere(drawn: &mut Drawn, a: &Anchor, now: f64) {
+    let place = &a.follow.place;
+    fingers(&mut drawn.fingers, place, place.palm[2] * OFF_PALM);
+    let sprites = &mut drawn.sprites;
     let t = now as f32;
     let grow = 1.0 - (1.0 - a.level).powi(3);
-    let radius = a.place.size * 0.75 * grow * (1.0 + 0.035 * (t * 29.0).sin());
-    let at = [a.place.at[0], a.place.at[1] - a.place.size * 0.85];
+    let radius = place.size * 0.75 * grow * (1.0 + 0.035 * (t * 29.0).sin());
+    let at = [0, 1].map(|i| place.at[i] + place.palm[i] * place.size * OFF_PALM);
     sprites.push(orb(at, radius, ORB_SPHERE, a.level, now));
     let mut rng = Rng::new(41);
     for _ in 0..14 {
@@ -541,16 +733,17 @@ fn sphere(sprites: &mut Vec<Sprite>, a: &Anchor, now: f64) {
 
 /// Lightning from the palm out along every finger, and off into the air.
 fn thunder(sprites: &mut Vec<Sprite>, a: &Anchor, now: f64) {
-    let p = a.place;
+    let p = a.follow.place;
+    let tips = p.tips();
     // New arcs a dozen times a second.
     let beat = (now * 14.0) as u64;
     let mut rng = Rng::new(beat.wrapping_mul(0x9e37_79b9) + 3);
-    for tip in &p.tips[1..] {
+    for tip in &tips[1..] {
         let past = [0, 1].map(|i| p.at[i] + (tip[i] - p.at[i]) * rng.range(1.1, 1.5));
         sprites.push(arc(p.at, past, rng.unit(), a.level));
     }
     for _ in 0..7 {
-        let from = p.tips[(rng.next_u64() % 6) as usize];
+        let from = tips[(rng.next_u64() % 6) as usize];
         let angle = rng.range(0.0, TAU);
         let long = p.size * rng.range(0.6, 2.0);
         sprites.push(arc(from, [from[0] + angle.cos() * long, from[1] + angle.sin() * long], rng.unit(), a.level * rng.range(0.45, 0.9)));
@@ -640,10 +833,132 @@ mod tests {
         assert!(orbs(&run(&mut p, 0.0, 8, &[flat(400.0)])).is_empty(), "not held long enough");
         let at = orbs(&run(&mut p, 8.0 / 30.0, 20, &[flat(400.0)]))[0];
         assert!(p.status().going[Power::Sphere as usize]);
+        assert!(!p.status().going[Power::Thunder as usize], "a hand laid flat is not one held down");
         let moved = orbs(&run(&mut p, 28.0 / 30.0, 10, &[flat(700.0)]))[0];
         assert!(moved[0] - at[0] > 0.3, "{at:?} to {moved:?}");
         // Gone soon after the hand is.
         assert!(run(&mut p, 2.0, 30, &[]).sprites.is_empty());
+    }
+
+    #[test]
+    fn the_sphere_keeps_with_a_moving_hand() {
+        let mut p = Powers::default();
+        run(&mut p, 0.0, 30, &[flat(400.0)]);
+        let ball = |d: &Drawn| orbs(d)[0][0];
+        let at_rest = ball(&run(&mut p, 1.0, 1, &[flat(400.0)])) - 400.0 / 720.0;
+        for i in 1..=15 {
+            let x = 400.0 + 25.0 * i as f32;
+            let d = run(&mut p, 1.0 + f64::from(i) / 30.0, 1, &[flat(x)]);
+            assert!((ball(&d) - x / 720.0 - at_rest).abs() < 1e-3, "behind at frame {i}");
+        }
+        // Lost for three frames as it moves on, it glides there, not jumps.
+        run(&mut p, 46.0 / 30.0, 3, &[]);
+        let first = ball(&run(&mut p, 49.0 / 30.0, 1, &[flat(900.0)])) - at_rest;
+        assert!(first > 780.0 / 720.0 && first < 880.0 / 720.0, "{first}");
+        let then = ball(&run(&mut p, 50.0 / 30.0, 8, &[flat(900.0)])) - at_rest;
+        assert!((then - 900.0 / 720.0).abs() < 2e-3, "{then}");
+    }
+
+    /// A flat hand rolled about the line to the camera by `roll`, clockwise.
+    fn rolled(roll: f32) -> Hand {
+        poses::hand(Pose::Open, Held { flat: true, turn: roll, ..Held::at([640.0, 500.0], 80.0) })
+    }
+
+    #[test]
+    fn the_sphere_leans_with_the_palm() {
+        let off = |roll: f32| {
+            let mut p = Powers::default();
+            let h = rolled(roll);
+            let palm = palm(&h).map(|v| v / 720.0);
+            let at = orbs(&run(&mut p, 0.0, 40, &[h]))[0];
+            [at[0] - palm[0], at[1] - palm[1]]
+        };
+        let (level, right, left) = (off(0.0), off(0.7), off(-0.7));
+        assert!(level[0].abs() < 1e-3 && level[1] < -0.05, "{level:?}");
+        assert!(right[0] > 0.03 && right[1] < -0.03, "{right:?}");
+        assert!(left[0] < -0.03 && left[1] < -0.03, "{left:?}");
+    }
+
+    #[test]
+    fn the_sphere_stays_when_a_palm_is_taken_for_its_back() {
+        let mut p = Powers::default();
+        let up = orbs(&run(&mut p, 0.0, 30, &[flat(400.0)]))[0];
+        let mut wrong = flat(400.0);
+        wrong.handedness = if wrong.handedness == Handedness::Right { Handedness::Left } else { Handedness::Right };
+        assert_eq!(reading(&wrong), "Palm down");
+        let still = orbs(&run(&mut p, 1.0, 45, &[wrong.clone()]))[0];
+        assert!(p.status().going[Power::Sphere as usize]);
+        assert!(dist(up, still) < 0.01, "{up:?} to {still:?}");
+        // But it does not start there.
+        let mut p = Powers::default();
+        assert!(run(&mut p, 0.0, 45, &[wrong]).sprites.is_empty());
+    }
+
+    #[test]
+    fn the_sphere_drops_when_the_hand_turns_over() {
+        let mut p = Powers::default();
+        run(&mut p, 0.0, 30, &[flat(640.0)]);
+        for i in 0..=30 {
+            run(&mut p, 1.0 + f64::from(i) / 30.0, 1, &[rolled(PI * i as f32 / 30.0)]);
+        }
+        assert!(run(&mut p, 2.1, 30, &[rolled(PI)]).sprites.is_empty());
+    }
+
+    #[test]
+    fn one_hand_seen_as_two_for_a_moment_keeps_the_sphere() {
+        let mut p = Powers::default();
+        let hand = Hand { id: 1, ..flat(640.0) };
+        run(&mut p, 0.0, 30, std::slice::from_ref(&hand));
+        let mut cup = two(Pose::Cup, 50.0, 80.0, 1.0);
+        (cup[0].id, cup[1].id) = (1, 2);
+        run(&mut p, 1.0, 1, &cup);
+        assert!(matches!(p.wave, Wave::Arming { .. }));
+        for i in 1..30 {
+            run(&mut p, 1.0 + f64::from(i) / 30.0, 1, std::slice::from_ref(&hand));
+            assert!(p.status().going[Power::Sphere as usize], "gone at frame {i}");
+        }
+        // Really cupped, it makes way for the wave.
+        for i in 0..30 {
+            run(&mut p, 2.0 + f64::from(i) / 30.0, 1, &cup);
+            let going = p.status().going;
+            assert!(!(going[Power::Sphere as usize] && going[Power::Wave as usize] && i > 12), "both at frame {i}");
+        }
+        assert!(p.status().going[Power::Wave as usize]);
+    }
+
+    #[test]
+    fn far_hands_need_a_face() {
+        let far = poses::hand(Pose::Open, Held { flat: true, ..Held::at([640.0, 500.0], 25.0) });
+        assert!(far.size() < NEAR * 720.0, "{}", far.size());
+        let mut p = Powers::default();
+        assert!(run(&mut p, 0.0, 45, std::slice::from_ref(&far)).sprites.is_empty());
+        p.face(1.5);
+        assert!(!run(&mut p, 1.5, 20, std::slice::from_ref(&far)).sprites.is_empty());
+        // Once going it needs none.
+        assert!(!run(&mut p, 1.5 + 20.0 / 30.0, 60, &[far]).sprites.is_empty());
+    }
+
+    #[test]
+    fn only_fingers_nearer_than_the_ball_are_in_front_of_it() {
+        // Laid flat, its fingers point at the camera.
+        let mut p = Powers::default();
+        let d = run(&mut p, 0.0, 30, &[flat(400.0)]);
+        assert!(d.fingers.len() >= 12, "{}", d.fingers.len());
+        assert!(d.fingers.iter().all(|b| b.radius > 0.0 && b.front.iter().all(|f| (0.0..=1.0).contains(f))));
+        // Pointing away, only the root of the thumb is.
+        let mut away = flat(400.0);
+        for w in &mut away.world {
+            (w.x, w.z) = (-w.x, -w.z);
+        }
+        let mut p = Powers::default();
+        let d = run(&mut p, 0.0, 30, &[away]);
+        assert_eq!(orbs(&d).len(), 1);
+        assert!(d.fingers.len() <= 2, "{:?}", d.fingers);
+        // And none of a hand that is only made up.
+        let mut p = Powers::default();
+        p.demo(Power::Sphere, 0.0);
+        let d = run(&mut p, 0.0, 30, &[]);
+        assert!(!orbs(&d).is_empty() && d.fingers.is_empty());
     }
 
     #[test]
@@ -698,6 +1013,16 @@ mod tests {
                 let mut hands = [h];
                 Sides::default().settle(&mut hands, std::slice::from_ref(&face));
                 assert_eq!(reading(&hands[0]), want, "at {x}, guessed {guess:?}");
+            }
+        }
+        // Reaching across for a second, it is still the hand it was.
+        let mut sides = Sides::default();
+        for (x, frames) in [(250.0, 60), (1000.0, 30)] {
+            for _ in 0..frames {
+                let mut hands = [flat(x)];
+                hands[0].handedness = Handedness::Left;
+                sides.settle(&mut hands, std::slice::from_ref(&face));
+                assert_eq!(hands[0].handedness, Handedness::Right, "at {x}");
             }
         }
         // Held upright, the model's word stands.

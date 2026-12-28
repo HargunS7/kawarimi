@@ -77,6 +77,9 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn start(path: &Path, patient: bool) -> std::io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         let mut file = BufWriter::with_capacity(1 << 20, File::create(path)?);
         file.write_all(MAGIC)?;
         let (tx, rx) = mpsc::sync_channel::<Entry>(WAITING);
@@ -146,12 +149,12 @@ fn write_entry(out: &mut impl Write, e: &Entry, bgr: &mut Vec<u8>) -> std::io::R
     out.write_all(bgr)
 }
 
-struct Reader {
+pub(crate) struct Reader {
     file: BufReader<File>,
 }
 
 impl Reader {
-    fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
         let mut file = BufReader::with_capacity(1 << 20, File::open(path)?);
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
@@ -169,7 +172,7 @@ impl Reader {
 
     /// The next frame, or None at the end; without `pixels` its picture is
     /// black.
-    fn next(&mut self, pixels: bool) -> Result<Option<Entry>, Box<dyn Error>> {
+    pub(crate) fn next(&mut self, pixels: bool) -> Result<Option<Entry>, Box<dyn Error>> {
         let mut eight = [0; 8];
         match self.file.read_exact(&mut eight) {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),

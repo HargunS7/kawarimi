@@ -2,6 +2,9 @@
 tools/.venv/
 tools/downloads/
 __pycache__/
+# Recordings of the camera, made with --record.
+*.kawarec
+/clips/
 .DS_Store
 # Built by tools/convert_inpainting.py (98 MB); shipped with releases, not in git.
 /models/inpainting.onnx

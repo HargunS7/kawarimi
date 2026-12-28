@@ -176,13 +176,18 @@ impl Taught {
 impl Hand {
     /// The way the palm faces: x right, y down, z away from the camera.
     pub fn facing(&self) -> [f32; 3] {
+        let side = if self.handedness == Handedness::Right { 1.0 } else { -1.0 };
+        self.normal().map(|v| side * v)
+    }
+
+    /// The way the palm would face, were it a right hand's and rightly read.
+    pub(crate) fn normal(&self) -> [f32; 3] {
         let w = &self.world;
         let from = |i: usize| -> Landmark { Landmark { x: w[i].x - w[joint::WRIST].x, y: w[i].y - w[joint::WRIST].y, z: w[i].z - w[joint::WRIST].z } };
         let (u, v) = (from(joint::INDEX_MCP), from(joint::PINKY_MCP));
         let n = [u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x];
-        let side = if self.handedness == Handedness::Right { 1.0 } else { -1.0 };
         let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
-        n.map(|v| side * v / length)
+        n.map(|v| v / length)
     }
 }
 
