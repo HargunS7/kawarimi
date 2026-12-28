@@ -33,7 +33,7 @@ pub use image::{ImageView, PixelFormat};
 pub use inpaint::Inpainter;
 pub use model::{Accelerator, ModelPaths};
 pub use rect::RotatedRect;
-pub use segmentation::{PersonMask, PersonSegmenter};
+pub use segmentation::{MaskModel, MaskSmoother, PersonMask, PersonSegmenter};
 pub use sides::Sides;
 pub use taught::{Look, Shape, Taught};
 

@@ -65,6 +65,9 @@ pub struct ModelPaths {
     pub palm_detection: PathBuf,
     pub hand_landmarks: PathBuf,
     pub face_detection: PathBuf,
+    /// The three person masks, best first: see [`crate::MaskModel`].
+    pub person_matting: PathBuf,
+    pub person_matting_small: PathBuf,
     pub person_segmentation: PathBuf,
     pub inpainting: PathBuf,
 }
@@ -77,6 +80,8 @@ impl ModelPaths {
             palm_detection: dir.join("palm_detection.onnx"),
             hand_landmarks: dir.join("hand_landmarks.onnx"),
             face_detection: dir.join("face_detection.onnx"),
+            person_matting: dir.join("person_matting.onnx"),
+            person_matting_small: dir.join("person_matting_small.onnx"),
             person_segmentation: dir.join("person_segmentation.onnx"),
             inpainting: dir.join("inpainting.onnx"),
         }
@@ -95,8 +100,18 @@ fn environment() -> Result<Environment> {
     Ok(e)
 }
 
-/// Loads one model.
+/// Loads one model. Two copies loaded at once for the first time get in each
+/// other's way in the Core ML cache, so a failure is tried again once.
 pub(crate) fn load(name: &'static str, path: &Path, opts: &ModelOptions, auto: AutoPlacement) -> Result<Session> {
+    let first = load_once(name, path, opts, auto);
+    if first.is_ok() || !cfg!(target_os = "macos") || opts.accelerator == Accelerator::Cpu || !path.exists() {
+        return first;
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    load_once(name, path, opts, auto)
+}
+
+fn load_once(name: &'static str, path: &Path, opts: &ModelOptions, auto: AutoPlacement) -> Result<Session> {
     let env = environment()?;
     let mut builder = Session::builder(&env)?
         .with_optimization_level(GraphOptimizationLevel::Level3)?

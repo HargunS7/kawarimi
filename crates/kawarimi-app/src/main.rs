@@ -84,7 +84,7 @@ fn main() -> eframe::Result {
             "--replay" => {
                 let mut path = || args.next().map(PathBuf::from).unwrap_or_default();
                 let (recording, out) = (path(), path());
-                if let Err(e) = record::run(&recording, &out, args.next().and_then(|w| Kind::from_word(&w))) {
+                if let Err(e) = record::run(&recording, &out, &models_dir(), args.next().and_then(|w| Kind::from_word(&w))) {
                     eprintln!("replay: {e}");
                     std::process::exit(1);
                 }

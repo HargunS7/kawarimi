@@ -23,7 +23,8 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use kawarimi_camera::Frame;
-use kawarimi_vision::{FaceDetection, PersonMask, Point};
+use kawarimi_vision::model::ModelOptions;
+use kawarimi_vision::{FaceDetection, ImageView, ModelPaths, PersonMask, PixelFormat, Point};
 
 use crate::compositor::{Compositor, Look};
 use crate::effects::{Command, Effects, Kind, Moment};
@@ -244,21 +245,51 @@ fn phase(effects: &Effects, before: Phase) -> Phase {
     }
 }
 
-/// Gives the effects the frame's commands, for the effect `instead` if any.
-fn command(effects: &mut Effects, entry: &Entry, instead: Option<Kind>) {
+/// The effect to play instead of the one recorded, if any, and the frames to
+/// ask for it at if none was asked for while recording.
+struct Script {
+    instead: Option<Kind>,
+    at: Vec<u64>,
+}
+
+/// When an effect is asked for in a recording without any, in seconds.
+const ASKED: [f64; 2] = [2.0, 6.0];
+
+impl Script {
+    fn of(path: &Path, instead: Option<Kind>) -> Result<Self, Box<dyn Error>> {
+        let mut reader = Reader::open(path)?;
+        let (mut at, mut first) = (Vec::new(), None);
+        while let Some(entry) = reader.next(false)? {
+            if !entry.commands.is_empty() {
+                return Ok(Self { instead, at: Vec::new() });
+            }
+            let time = entry.frame.time - *first.get_or_insert(entry.frame.time);
+            if ASKED.get(at.len()).is_some_and(|&t| time >= t) {
+                at.push(entry.frame.seq);
+            }
+        }
+        Ok(Self { instead, at })
+    }
+}
+
+/// Gives the effects the frame's commands.
+fn command(effects: &mut Effects, entry: &Entry, script: &Script) {
     let moment = Moment { mask: entry.mask.as_ref(), faces: &entry.faces, frame_size: (WIDTH, HEIGHT), aspect: WIDTH as f32 / HEIGHT as f32 };
     for &Command::Toggle(kind) in &entry.commands {
-        effects.command(Command::Toggle(instead.unwrap_or(kind)), entry.frame.time, &moment);
+        effects.command(Command::Toggle(script.instead.unwrap_or(kind)), entry.frame.time, &moment);
+    }
+    if let Some(kind) = script.instead.filter(|_| script.at.contains(&entry.frame.seq)) {
+        effects.command(Command::Toggle(kind), entry.frame.time, &moment);
     }
 }
 
 /// Each frame's phase, from the times and commands alone.
-fn phases(path: &Path, instead: Option<Kind>) -> Result<Vec<Phase>, Box<dyn Error>> {
+fn phases(path: &Path, script: &Script) -> Result<Vec<Phase>, Box<dyn Error>> {
     let mut reader = Reader::open(path)?;
     let mut effects = Effects::new();
     let mut out: Vec<Phase> = Vec::new();
     while let Some(entry) = reader.next(false)? {
-        command(&mut effects, &entry, instead);
+        command(&mut effects, &entry, script);
         effects.scene(entry.frame.time);
         out.push(phase(&effects, out.last().copied().unwrap_or(Phase::Visible)));
     }
@@ -308,7 +339,7 @@ impl Diff {
 
 /// Draws the recording once and scores it, keeping the pictures `picks`.
 #[allow(clippy::too_many_arguments)]
-fn draw(path: &Path, instead: Option<Kind>, gpu: &Gpu, seam: bool, phases: &[Phase], picks: &[usize], report: &mut String) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn draw(path: &Path, script: &Script, models: &Path, gpu: &Gpu, seam: bool, phases: &[Phase], picks: &[usize], report: &mut String) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
     let (w, h) = (WIDTH as usize, HEIGHT as usize);
     let aspect = WIDTH as f32 / HEIGHT as f32;
     let mut reader = Reader::open(path)?;
@@ -326,8 +357,14 @@ fn draw(path: &Path, instead: Option<Kind>, gpu: &Gpu, seam: bool, phases: &[Pha
     let mut last: Option<(Vec<u8>, Arc<Frame>)> = None;
     let mut kept = Vec::new();
     let mut i = 0;
-    while let Some(entry) = reader.next(true)? {
-        command(&mut effects, &entry, instead);
+    let mut masks = crate::pipeline::mask_asked().map(|_| crate::pipeline::mask_maker(&ModelPaths::in_dir(models), &ModelOptions::default())).transpose()?;
+    while let Some(mut entry) = reader.next(true)? {
+        if let Some((model, steady)) = &mut masks {
+            let mut mask = model.segment(&ImageView::packed(&entry.frame.data, WIDTH, HEIGHT, PixelFormat::Bgra8)?)?;
+            steady.smooth(&mut mask);
+            (entry.mask, entry.fresh) = (Some(mask), true);
+        }
+        command(&mut effects, &entry, script);
         let scene = effects.scene(entry.frame.time);
         let now = phases[i];
         compositor.render(&entry.frame, entry.mask.as_ref(), entry.fresh, Look { time: entry.frame.time as f32, ..Default::default() }, &scene, true);
@@ -397,16 +434,17 @@ fn draw(path: &Path, instead: Option<Kind>, gpu: &Gpu, seam: bool, phases: &[Pha
 /// scores to `replay.txt` and the frames worth a look to `moments.bmp`:
 /// without on the left, with on the right. They are the same with a
 /// background photo, which is shown as it is. `instead` plays another effect
-/// than the one recorded.
-pub fn run(path: &Path, dir: &Path, instead: Option<Kind>) -> Result<(), Box<dyn Error>> {
+/// than the one recorded. With KAWARIMI_MASK set the masks are made again.
+pub fn run(path: &Path, dir: &Path, models: &Path, instead: Option<Kind>) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dir)?;
-    let phases = phases(path, instead)?;
+    let script = Script::of(path, instead)?;
+    let phases = phases(path, &script)?;
     let picks = moments(&phases);
     // The two are apart from each other, so they are drawn at once.
     let pass = |seam: bool| -> Result<(String, Vec<Vec<u8>>), String> {
         let mut report = format!("seam {}\n", if seam { "on" } else { "off" });
         let gpu = Gpu::new().map_err(|e| e.to_string())?;
-        let kept = draw(path, instead, &gpu, seam, &phases, &picks, &mut report).map_err(|e| e.to_string())?;
+        let kept = draw(path, &script, models, &gpu, seam, &phases, &picks, &mut report).map_err(|e| e.to_string())?;
         Ok((report, kept))
     };
     let (off, on) = std::thread::scope(|s| {

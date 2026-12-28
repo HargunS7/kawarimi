@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use kawarimi_camera::{Camera, Frame};
 use kawarimi_vision::model::ModelOptions;
-use kawarimi_vision::{Accelerator, FaceDetection, FaceDetector, FaceSmoother, Hand, HandOptions, HandTracker, HeadBox, HeadFinder, ImageView, ModelPaths, PalmDetector, PersonMask, PersonSegmenter, PixelFormat, Region, Sides, Taught, search_part};
+use kawarimi_vision::{Accelerator, FaceDetection, FaceDetector, FaceSmoother, Hand, HandOptions, HandTracker, HeadBox, HeadFinder, ImageView, MaskModel, MaskSmoother, ModelPaths, PalmDetector, PersonMask, PersonSegmenter, PixelFormat, Region, Sides, Taught, search_part};
 
 use crate::compositor::{Compositor, Look};
 use crate::backdrop::Backdrop;
@@ -392,6 +392,26 @@ const WARM_UP: (u32, u32) = (crate::WIDTH, crate::HEIGHT);
 
 /// A model on its own thread: send it frames, then collect its results in
 /// the same order.
+/// The person model for this computer, and what steadies its masks.
+/// For testing: KAWARIMI_MASK=fine|small|light picks the model.
+pub(crate) fn mask_maker(paths: &ModelPaths, opts: &ModelOptions) -> kawarimi_vision::Result<(PersonSegmenter, MaskSmoother)> {
+    let made = match mask_asked() {
+        Some(model) => PersonSegmenter::with(paths, opts, model)?,
+        None => PersonSegmenter::new(paths, opts)?,
+    };
+    println!("person mask: {:?}", made.model());
+    Ok((made, MaskSmoother::default()))
+}
+
+pub(crate) fn mask_asked() -> Option<MaskModel> {
+    match std::env::var("KAWARIMI_MASK").as_deref() {
+        Ok("fine") => Some(MaskModel::Fine),
+        Ok("small") => Some(MaskModel::Small),
+        Ok("light") => Some(MaskModel::Light),
+        _ => None,
+    }
+}
+
 struct Worker<T> {
     frames: Option<mpsc::Sender<Arc<Frame>>>,
     results: mpsc::Receiver<(T, f32)>,
@@ -496,8 +516,10 @@ fn vision_thread(shared: &Shared, frames: &Latest<Arc<Frame>>, board: &Board, mo
     // Each model runs on its own thread so they work side by side. Palm
     // detection, the slowest, only looks for new hands: the tracker uses its
     // results a frame or two later, so no frame waits for it.
-    let masks = Worker::start("kawarimi-mask", { let (p, o) = (paths.clone(), opts.clone()); move || PersonSegmenter::new(&p, &o) }, |m, img| {
-        m.segment(img).map_err(|e| eprintln!("segmentation: {e}")).ok()
+    let masks = Worker::start("kawarimi-mask", { let (p, o) = (paths.clone(), opts.clone()); move || mask_maker(&p, &o) }, |(m, steady), img| {
+        let mut mask = m.segment(img).map_err(|e| eprintln!("segmentation: {e}")).ok()?;
+        steady.smooth(&mut mask);
+        Some(mask)
     });
     let faces = Worker::start("kawarimi-face", { let (p, o) = (paths.clone(), opts.clone()); move || FaceDetector::new(&p, &o) }, |m, img| {
         log_err("face detection", m.detect(img))

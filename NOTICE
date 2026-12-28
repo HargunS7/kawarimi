@@ -14,6 +14,12 @@ Machine-learning models (models/)
     Modified: converted from TensorFlow Lite to ONNX by
     tools/convert_models.py.
 
+  person_matting.onnx, person_matting_small.onnx
+    Longpipe's medium and small portrait matting models (landscape),
+    Copyright (c) 2026 Sam Bhattacharyya, from
+    https://huggingface.co/Longpipe/longpipe.
+    MIT License (licenses/Longpipe-LICENSE.txt). Unmodified.
+
   inpainting.onnx
     LaMa, "Resolution-robust Large Mask Inpainting with Fourier
     Convolutions" by Suvorov et al., https://github.com/advimman/lama, as

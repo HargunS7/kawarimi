@@ -20,7 +20,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use kawarimi_vision::model::ModelOptions;
-use kawarimi_vision::{FaceDetector, Finger, Handedness, FaceSmoother, Hand, HandOptions, HandTracker, HeadFinder, ImageView, ModelPaths, PalmDetector, PersonMask, PersonSegmenter, PixelFormat, Sides, search_part};
+use kawarimi_vision::{FaceDetector, Finger, Handedness, FaceSmoother, Hand, HandOptions, HandTracker, HeadFinder, ImageView, ModelPaths, PalmDetector, PersonMask, PixelFormat, Sides, search_part};
 
 use crate::compositor::{Compositor, Look};
 use crate::effects::Scene;
@@ -160,7 +160,7 @@ pub fn run(path: &Path, dir: &Path, models: &Path, part: Option<(f64, f64)>) -> 
     std::fs::create_dir_all(dir)?;
     let mut reader = Reader::open(path)?;
     let (paths, model) = (ModelPaths::in_dir(models), ModelOptions::default());
-    let mut masks = PersonSegmenter::new(&paths, &model)?;
+    let (mut masks, mut steady_mask) = crate::pipeline::mask_maker(&paths, &model)?;
     let mut face = FaceDetector::new(&paths, &model)?;
     let mut palms = PalmDetector::new(&paths, &model)?;
     let mut tracker = HandTracker::without_palms(&paths, &model, HandOptions::default())?;
@@ -198,7 +198,8 @@ pub fn run(path: &Path, dir: &Path, models: &Path, part: Option<(f64, f64)>) -> 
         let mut hands = tracker.track_with(&img, frame.time, &new)?;
         ms.push(t.elapsed().as_secs_f32() * 1000.0);
         let raw = bare.track_with(&img, frame.time, &new)?;
-        let mask = masks.segment(&img)?;
+        let mut mask = masks.segment(&img)?;
+        steady_mask.smooth(&mut mask);
         let mut faces = face.detect(&img)?;
         steady.smooth(&mut faces, frame.time);
         // Which hand the model alone takes each for.

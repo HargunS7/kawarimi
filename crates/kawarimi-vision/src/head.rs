@@ -75,6 +75,8 @@ impl HeadBox {
         }
         let sx = frame.0 as f32 / mask.width as f32;
         let sy = frame.1 as f32 / mask.height as f32;
+        // Narrower than this is not a head's top.
+        let least = (3 * mask.width).div_ceil(256).max(3);
         // The stretch of the person followed down from their top, as columns
         // from and to, and the row the top is on.
         let mut followed: Option<(usize, usize)> = None;
@@ -83,7 +85,7 @@ impl HeadBox {
         let (mut widest, mut middle) = (0.0f32, 0.0f32);
         for (row, line) in mask.data.chunks_exact(mask.width).take(mask.height).enumerate() {
             let next = match followed {
-                None => stretches(line).filter(|s| s.1 - s.0 >= 3).max_by_key(|s| s.1 - s.0),
+                None => stretches(line).filter(|s| s.1 - s.0 >= least).max_by_key(|s| s.1 - s.0),
                 Some((from, to)) => stretches(line).filter(|s| s.0 < to && s.1 > from).max_by_key(|s| s.1.min(to) - s.0.max(from)),
             };
             let Some((from, to)) = next else {

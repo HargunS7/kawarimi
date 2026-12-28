@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use kawarimi_vision::hands::palm_roi;
 use kawarimi_vision::model::ModelOptions;
-use kawarimi_vision::{Accelerator, FaceDetector, HandOptions, HandTracker, ImageView, ModelPaths, PersonMask, PersonSegmenter, PixelFormat};
+use kawarimi_vision::{Accelerator, FaceDetector, HandOptions, HandTracker, ImageView, MaskModel, ModelPaths, PersonMask, PersonSegmenter, PixelFormat};
 
 fn time<F: FnMut()>(label: &str, mut f: F) {
     for _ in 0..20 {
@@ -60,9 +60,13 @@ fn main() {
     time("face detection", || {
         faces.detect(&view).unwrap();
     });
-    time("person segmentation", || {
-        segmenter.segment_into(&view, &mut mask).unwrap();
-    });
+    println!("person mask chosen: {:?}", segmenter.model());
+    for model in MaskModel::ALL {
+        let mut s = PersonSegmenter::with(&paths, &opts, model).unwrap();
+        time(&format!("person mask, {model:?}"), || {
+            s.segment_into(&view, &mut mask).unwrap();
+        });
+    }
     let mut frame = 0.0;
     time("hand tracking frame", || {
         frame += 1.0 / 30.0;

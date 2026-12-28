@@ -11,8 +11,12 @@ use crate::compositor::PLATE_RATE;
 /// the `grown_mask` radius `fs_plate` uses.
 const GROW: f32 = 0.045;
 
+/// How wide the masks are looked at, about: finer ones only take longer.
+const ACROSS: usize = 256;
+
 pub struct Backdrop {
-    /// How much of the plate has been learnt, 0..1, at mask resolution.
+    /// How much of the plate has been learnt, 0..1, at the resolution of a
+    /// mask `ACROSS` wide.
     seen: Vec<f32>,
     size: (usize, usize),
 }
@@ -29,6 +33,7 @@ impl Backdrop {
 
     /// Learns from a fresh mask, as the plate does from the frame it came with.
     pub fn learn(&mut self, mask: &PersonMask, aspect: f32) {
+        let mask = mask.coarser(ACROSS);
         let (w, h) = (mask.width, mask.height);
         if self.size != (w, h) {
             self.seen = vec![0.0; w * h];
@@ -57,6 +62,7 @@ impl Backdrop {
     /// How much of the background the person now covers has been seen,
     /// 0..1, or None with no one in view.
     pub fn seen_behind(&self, mask: &PersonMask) -> Option<f32> {
+        let mask = mask.coarser(ACROSS);
         if self.size != (mask.width, mask.height) {
             return None;
         }

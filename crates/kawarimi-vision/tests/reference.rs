@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use kawarimi_vision::model::ModelOptions;
-use kawarimi_vision::{Accelerator, Detection, FaceDetector, Hand, HandOptions, HandTracker, Handedness, ImageView, Inpainter, ModelPaths, PalmDetector, PersonSegmenter, PixelFormat};
+use kawarimi_vision::{Accelerator, Detection, FaceDetector, Hand, HandOptions, HandTracker, Handedness, ImageView, Inpainter, MaskModel, ModelPaths, PalmDetector, PersonSegmenter, PixelFormat};
 use serde_json::Value;
 
 const IMAGES: [&str; 7] = ["fist", "left_hands", "pointing_up", "portrait", "right_hands", "thumb_up", "victory"];
@@ -269,7 +269,7 @@ fn faces_match_mediapipe() {
 
 #[test]
 fn person_mask_matches_mediapipe() {
-    let mut segmenter = PersonSegmenter::new(&paths(), &options()).unwrap();
+    let mut segmenter = PersonSegmenter::with(&paths(), &options(), MaskModel::Light).unwrap();
     for name in IMAGES {
         let (img, _) = load(name);
         let view = ImageView::packed(img.as_raw(), img.width(), img.height(), PixelFormat::Rgb8).unwrap();
@@ -290,6 +290,39 @@ fn person_mask_matches_mediapipe() {
         println!("{name}: mean |diff| {mean:.4}, {pct:.2}% of pixels on the other side of 0.5");
         assert!(mean < 0.02, "{name}: mask mean diff {mean}");
         assert!(pct < 1.0, "{name}: {pct}% of pixels disagree");
+    }
+}
+
+/// The matting models find the same people as MediaPipe's, if not the same
+/// edges, and the hands on their own that MediaPipe's misses.
+#[test]
+fn matting_finds_the_same_people() {
+    for model in [MaskModel::Fine, MaskModel::Small] {
+        let mut segmenter = PersonSegmenter::with(&paths(), &options(), model).unwrap();
+        for name in IMAGES {
+            let (img, _) = load(name);
+            let view = ImageView::packed(img.as_raw(), img.width(), img.height(), PixelFormat::Rgb8).unwrap();
+            let mask = segmenter.segment(&view).unwrap();
+            let reference = image::open(data(&format!("{name}_mask.png"))).unwrap().to_luma8();
+            let (w, h) = reference.dimensions();
+            let (mut both, mut either) = (0, 0);
+            for (x, y, p) in reference.enumerate_pixels() {
+                let ours = mask.sample((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32) > 0.5;
+                let theirs = p.0[0] > 127;
+                both += usize::from(ours && theirs);
+                either += usize::from(ours || theirs);
+            }
+            let iou = both as f64 / either.max(1) as f64;
+            let share = mask.data.iter().filter(|&&v| v > 0.5).count() as f64 / mask.data.len() as f64;
+            println!("{name}, {model:?}: IoU {iou:.3} with MediaPipe, covering {:.0}% of the picture", share * 100.0);
+            if name.ends_with("_hands") {
+                assert!((0.35..0.47).contains(&share), "{name}, {model:?}: covers {share}");
+            } else {
+                // The small model loses part of the fist in this one.
+                let least = if (name, model) == ("thumb_up", MaskModel::Small) { 0.75 } else { 0.93 };
+                assert!(iou > least, "{name}, {model:?}: IoU {iou}");
+            }
+        }
     }
 }
 
