@@ -1,10 +1,10 @@
 ; The Windows installer, built by Inno Setup from target/windows:
-;   iscc /DVersion=1.0.0 tools\windows\kawarimi.iss
+;   iscc /DVersion=1.1.0 tools\windows\kawarimi.iss
 ; It puts the app in Program Files and adds the Kawarimi Camera, which is why
 ; it asks to run as administrator.
 
 #ifndef Version
-  #define Version "1.0.0"
+  #define Version "1.1.0"
 #endif
 #define Built "..\..\target\windows"
 
