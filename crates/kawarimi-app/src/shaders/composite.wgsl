@@ -188,33 +188,95 @@ fn fire(heat: f32) -> vec3<f32> {
     return vec3<f32>(2.2 * h, 1.3 * h * h * h, 0.5 * pow(h, 7.0));
 }
 
+// How high above the person the aura's tallest flames reach, in heights.
+const AURA_REACH: f32 = 0.46;
+const AURA_STEPS: i32 = 24;
+
+// How much of the person is `d` below `q`, for a flame that leans by `bend`
+// and narrows as it rises, to end in a point. Low enough to rise from hair
+// too, which the mask is unsure of.
+fn aura_foot(q: vec2<f32>, bend: f32, d: f32) -> f32 {
+    let to_uv = vec2<f32>(1.0 / params.aspect, 1.0);
+    let foot = q + vec2<f32>(bend * d, d);
+    let pinch = vec2<f32>(0.25 * d, 0.0);
+    return smoothstep(0.12, 0.42, min(mask_at((foot - pinch) * to_uv), mask_at((foot + pinch) * to_uv)));
+}
+
+// How hot the aura is at `q`, in height units, 0..1: 1 against the person,
+// cooling to 0 at the top of the flame that rises from below, and a little
+// way out to the sides.
+fn aura_heat(q: vec2<f32>) -> f32 {
+    let to_uv = vec2<f32>(1.0 / params.aspect, 1.0);
+    // Flames bend as they rise, each its own way.
+    let bend = (value_noise(vec2<f32>(q.x * 5.0, q.y * 6.0 + params.time * 4.0), 5u) - 0.5) * 0.9
+        + (value_noise(vec2<f32>(q.x * 14.0, q.y * 13.0 + params.time * 9.0), 6u) - 0.5) * 0.4;
+    var heat = 0.0;
+    var last = 0.0;
+    var above = 0.0;
+    for (var i = 1; i <= AURA_STEPS; i++) {
+        // Closer steps near the person.
+        let k = f32(i) / f32(AURA_STEPS);
+        var d = AURA_REACH * k * (0.35 + 0.65 * k);
+        let next = d;
+        let foot = aura_foot(q, bend, d);
+        if foot >= 0.5 && above < 0.5 {
+            // The person starts within this step. Find where, or the steps
+            // show in the flame as ledges.
+            var out = last;
+            for (var j = 0; j < 5; j++) {
+                let half = 0.5 * (out + d);
+                if aura_foot(q, bend, half) >= 0.5 {
+                    d = half;
+                } else {
+                    out = half;
+                }
+            }
+            // How tall the flame rising from there is.
+            let tall = 0.1 + (AURA_REACH - 0.1) * value_noise(vec2<f32>((q.x + bend * d) * 8.0, params.time * 2.2), 9u);
+            if d < tall {
+                // Less of one from what is thin, down to none from what a
+                // step can miss: that would leave its edge in teeth.
+                var thick = 0.0;
+                for (var j = 1; j <= 4; j++) {
+                    thick += 0.25 * aura_foot(q, bend, d + 0.01 * f32(j));
+                }
+                heat = max(heat, smoothstep(0.3, 1.0, thick) * (1.0 - d / tall));
+            }
+        }
+        last = next;
+        above = foot;
+    }
+    // A skin of it all round them.
+    var near = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let a = f32(i) * 0.7853982;
+        let o = vec2<f32>(cos(a), sin(a));
+        near += mask_at((q + o * 0.016) * to_uv) + mask_at((q + o * 0.036) * to_uv);
+    }
+    return max(heat, 0.8 * smoothstep(0.0, 0.6, near / 16.0));
+}
+
 // The power-up aura: flames of energy rising off the person, `params.aura`
 // strong, in `params.aura_color`.
 fn aura_over(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
     let q = vec2<f32>(uv.x * params.aspect, uv.y);
     // The mask is unsure of hair, and flames must not cover it.
     let here = smoothstep(0.12, 0.42, mask_at(uv));
-    let lick = value_noise(vec2<f32>(q.x * 11.0, q.y * 4.0 + params.time * 5.0), 9u);
     var flame = 0.0;
     if here < 1.0 {
-        for (var i = 1; i <= 9; i++) {
-            // Flame here comes off the person below, swaying as it rises.
-            let t = f32(i) / 9.0;
-            let sway = (value_noise(vec2<f32>(q.x * 15.0, q.y * 10.0 + params.time * 7.0 + t), 5u) - 0.5) * 0.08 * t;
-            let o = vec2<f32>(sway / params.aspect, t * (0.08 + 0.27 * lick));
-            flame = max(flame, smoothstep(0.2, 0.8, mask_at(uv + o)) * (1.0 - 0.7 * t));
-            let side = vec2<f32>(0.085 * t / params.aspect, 0.02);
-            flame = max(flame, smoothstep(0.2, 0.8, max(mask_at(uv + side), mask_at(uv + vec2<f32>(-side.x, side.y)))) * (1.0 - t));
-        }
-        let tongues = smoothstep(0.3, 0.72, fbm(vec2<f32>(q.x * 13.0, q.y * 6.0 + params.time * 6.0), 13u));
-        flame *= (1.0 - here) * (0.35 + 1.0 * tongues);
+        // Broken up by noise that rises, more the cooler it is, so that tips
+        // are torn and nothing of the outline's own shape is left in them.
+        let rough = fbm(vec2<f32>(q.x * 10.0, q.y * 4.5 + params.time * 5.0), 13u);
+        let heat = aura_heat(q);
+        let body = smoothstep(0.0, 0.7, heat * 1.7 + 1.5 * (rough - 0.75)) * smoothstep(0.0, 0.2, heat);
+        flame = body * (0.35 + 0.65 * heat * smoothstep(0.3, 0.7, rough)) * (1.0 - here);
     }
     let tint = params.aura_color.rgb;
     let cover = clamp(flame * params.aura, 0.0, 0.85);
     var color = camera * (1.0 - cover);
     glow += emit(tint) * cover;
     // White hot at the heart of each tongue.
-    glow += (tint + vec3<f32>(0.5)) * 1.6 * smoothstep(0.55, 1.0, flame) * params.aura;
+    glow += (tint + vec3<f32>(0.5)) * 1.3 * smoothstep(0.6, 1.0, flame) * params.aura;
     // Its light on their edge, and a little on all of them.
     let inner = min(mask_at(uv + vec2<f32>(0.011 / params.aspect, 0.0)), min(mask_at(uv - vec2<f32>(0.011 / params.aspect, 0.0)), mask_at(uv - vec2<f32>(0.0, 0.014))));
     glow += tint * here * (1.0 - smoothstep(0.12, 0.42, inner)) * 1.2 * params.aura;

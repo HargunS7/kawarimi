@@ -101,6 +101,16 @@ fn missing() -> Error {
     }
 }
 
+/// Why the camera `uid` did not start, for a copy of Kawarimi that `carries`
+/// its own camera or does not.
+fn would_not_start(uid: &str, carries: bool, status: i32) -> Error {
+    match uid {
+        OWN_DEVICE_UID if !carries => Error::OtherCopy,
+        OBS_DEVICE_UID => Error::ObsStart(status),
+        _ => Error::Start(status),
+    }
+}
+
 /// After this many frames in a row that the camera did not take, about two
 /// seconds, check that it is still there.
 const STALLED: u32 = 60;
@@ -135,7 +145,21 @@ impl Sink {
             Err(_) if crate::carries_camera() => vec![OWN_DEVICE_UID.into()],
             Err(_) => vec![OWN_DEVICE_UID.into(), OBS_DEVICE_UID.into()],
         };
-        let (device, uid) = wanted.into_iter().find_map(|uid| Some((find(&uid)?, uid))).ok_or_else(missing)?;
+        let mut failed = None;
+        for uid in wanted {
+            let Some(device) = find(&uid) else { continue };
+            match Self::start(device, uid, width, height) {
+                Ok(opened) => return Ok(opened),
+                // Our own camera, installed by the signed app, turns this
+                // copy away: OBS's may still be there.
+                Err(e) => failed = Some(e),
+            }
+        }
+        Err(failed.unwrap_or_else(missing))
+    }
+
+    /// Starts sending to `device`, whose UID is `uid`.
+    fn start(device: CMIOObjectID, uid: String, width: u32, height: u32) -> Result<(Sink, String)> {
         let name = string(device, kCMIOObjectPropertyName).unwrap_or_else(|| "virtual camera".into());
         // The first stream is the camera apps read; the second is the sink.
         let streams = ids(device, kCMIODevicePropertyStreams);
@@ -156,7 +180,7 @@ impl Sink {
         // SAFETY: the stream belongs to the device.
         let status = unsafe { CMIODeviceStartStream(device, stream) };
         if status != 0 {
-            return Err(Error::Start(status));
+            return Err(would_not_start(&uid, crate::carries_camera(), status));
         }
         let sink = Sink { device, uid, stalled: 0, stream, queue, pool, format: None, clock, height: height as usize, row: width as usize * 4 };
         Ok((sink, name))
@@ -287,5 +311,17 @@ fn pixel_pool(width: u32, height: u32) -> Result<CFRetained<CVPixelBufferPool>> 
         // SAFETY: we own the +1 reference.
         Some(pool) if status == kCVReturnSuccess => Ok(unsafe { CFRetained::from_raw(pool) }),
         _ => Err(Error::Os { call: "CVPixelBufferPoolCreate", status }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_which_camera_would_not_start() {
+        assert!(matches!(would_not_start(OWN_DEVICE_UID, false, -4), Error::OtherCopy));
+        assert!(matches!(would_not_start(OWN_DEVICE_UID, true, -4), Error::Start(-4)));
+        assert!(matches!(would_not_start(OBS_DEVICE_UID, false, -4), Error::ObsStart(-4)));
     }
 }

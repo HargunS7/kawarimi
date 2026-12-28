@@ -144,11 +144,21 @@ const MATCH_EVERY: u32 = 4;
 /// Per-frame settings for the compositor.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Look {
+    /// What flames move by, in seconds: see [`Look::clock`].
     pub time: f32,
     /// 0 hides the person mask, 1 tints the person fully.
     pub mask_tint: f32,
     /// Keep a copy of the camera's own picture in [`Compositor::self_view`].
     pub self_view: bool,
+}
+
+impl Look {
+    /// The `time` for a clock at `seconds`. It starts over every hour: the
+    /// shaders' noise turns to blocks at times too large for an `f32` to
+    /// hold finely.
+    pub fn clock(seconds: f64) -> f32 {
+        (seconds % 3600.0) as f32
+    }
 }
 
 pub struct Compositor {
@@ -1346,5 +1356,13 @@ mod tests {
         assert!(blue(&lit, w / 2 + h / 3) > 14, "beside it is {}", blue(&lit, w / 2 + h / 3));
         let after = program(&mut compositor, &dark, &Scene::default());
         assert!(after == dark.data[..], "light stayed behind");
+    }
+
+    #[test]
+    fn the_clock_stays_fine_enough_for_noise() {
+        assert_eq!(Look::clock(12.5), 12.5);
+        // A recording's times count from when the computer started.
+        let (a, b) = (Look::clock(900_000.0), Look::clock(900_000.0 + 1.0 / 60.0));
+        assert!((b - a - 1.0 / 60.0).abs() < 1e-3, "{a} {b}");
     }
 }

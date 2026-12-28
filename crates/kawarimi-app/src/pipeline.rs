@@ -784,7 +784,7 @@ fn output_thread(
         *lock(&shared.stage) = effects.stage();
         shared.returning.store(effects.is_returning(), Ordering::Relaxed);
         let mut look = *lock(&shared.look);
-        look.time = started.elapsed().as_secs_f32();
+        look.time = Look::clock(started.elapsed().as_secs_f64());
         look.self_view = effects.shows_background();
         let wants = live && out.wants_frame();
         let powering = powers.status().going.contains(&true);

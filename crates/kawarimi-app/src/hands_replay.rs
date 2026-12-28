@@ -296,7 +296,7 @@ fn pictures(path: &Path, dir: &Path, drawn: &[(Scene, PersonMask, bool)], from: 
         if !wanted {
             continue;
         }
-        let look = Look { time: entry.frame.time as f32, ..Default::default() };
+        let look = Look { time: Look::clock(entry.frame.time), ..Default::default() };
         compositor.render(&entry.frame, Some(mask), true, look, scene, true);
         compositor.read_program(|bgra, stride| {
             if picks.contains(&i) {

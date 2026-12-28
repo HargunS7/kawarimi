@@ -367,7 +367,7 @@ fn draw(path: &Path, script: &Script, models: &Path, gpu: &Gpu, seam: bool, phas
         command(&mut effects, &entry, script);
         let scene = effects.scene(entry.frame.time);
         let now = phases[i];
-        compositor.render(&entry.frame, entry.mask.as_ref(), entry.fresh, Look { time: entry.frame.time as f32, ..Default::default() }, &scene, true);
+        compositor.render(&entry.frame, entry.mask.as_ref(), entry.fresh, Look { time: Look::clock(entry.frame.time), ..Default::default() }, &scene, true);
         // For copies of the plate to come back at the same frame each time.
         let _ = gpu.device.poll(eframe::wgpu::PollType::wait_indefinitely());
         let person = entry.mask.as_ref().map_or(0.0, |m| m.data.iter().filter(|&&v| v > 0.5).count() as f32 / m.data.len().max(1) as f32);

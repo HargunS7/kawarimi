@@ -611,11 +611,12 @@ fn scenario(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &Path,
                 *px = [1, 1, 1, 255];
             }
         }
-        // The mask runs a frame behind, and one frame in five comes too late
-        // and the last one is used again.
+        // One mask in five comes too late and the last one is used again.
+        // The background is only learned from a frame with its own mask, as
+        // in the app.
         let fresh = seq % 5 != 3;
         if fresh {
-            mask = rough_mask(place(seq.saturating_sub(1)).filter(|_| seq >= black), seq);
+            mask = rough_mask(cx.filter(|_| seq >= black), seq);
         }
         let faces: Vec<FaceDetection> = cx.into_iter().map(face_at).collect();
         let toggled = seq == leave_at || return_at == Some(seq);

@@ -46,8 +46,14 @@ pub enum Error {
     Reopen,
     #[error("another program, or another copy of Kawarimi, is already sending to the camera")]
     InUse,
-    #[error("the virtual camera would not start (status {0}); if OBS is sending to it, stop its virtual camera")]
+    #[error("the virtual camera would not start (status {0})")]
     Start(i32),
+    #[error("OBS's virtual camera would not start (status {0}); if OBS is sending to it, press Stop Virtual Camera there")]
+    ObsStart(i32),
+    /// Kawarimi's camera takes pictures only from the app it came with, so
+    /// that no other program can put its own into the user's calls.
+    #[error("the Kawarimi Camera takes pictures only from the installed Kawarimi app: use that one, or install OBS Studio and click Start Virtual Camera in it once, for this copy to use OBS's")]
+    OtherCopy,
     #[error("{call} failed with status {status}")]
     Os { call: &'static str, status: i32 },
     #[error("frame has {got} bytes, needs at least {want}")]
