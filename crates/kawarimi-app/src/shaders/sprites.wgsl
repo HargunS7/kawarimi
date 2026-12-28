@@ -219,15 +219,20 @@ fn petal_color(p: vec2<f32>, phase: f32, seed: f32) -> vec3<f32> {
     return c * lit * vein;
 }
 
-// Light from a glowing speck: a bright middle and a wide soft halo.
+// The light that looks like `c` in the dark: see finish.wgsl.
+fn emit(c: vec3<f32>) -> vec3<f32> {
+    return -log(max(1.0 - c, vec3<f32>(0.03)));
+}
+
+// Light from a glowing speck: a bright middle and a soft halo.
 fn ember_light(p: vec2<f32>, heat: f32, seed: f32) -> vec3<f32> {
     let r = length(p);
     let core = 1.0 - smoothstep(0.12, 0.34, r);
-    let halo = pow(max(1.0 - r, 0.0), 2.6) * 0.55;
+    let halo = pow(max(1.0 - r, 0.0), 2.6) * 0.4;
     if heat < 0.0 {
-        return vec3<f32>(0.75, 0.95, 1.5) * core + vec3<f32>(0.15, 0.4, 1.3) * halo;
+        return vec3<f32>(1.6, 2.6, 4.5) * core + vec3<f32>(0.15, 0.4, 1.3) * halo;
     }
-    let hot = mix(vec3<f32>(1.3, 0.22, 0.03), vec3<f32>(2.2, 1.1, 0.35), heat * (0.6 + 0.4 * seed));
+    let hot = mix(vec3<f32>(1.8, 0.25, 0.03), vec3<f32>(4.5, 1.9, 0.5), heat * (0.6 + 0.4 * seed));
     return hot * core + vec3<f32>(1.0, 0.22, 0.03) * halo * (0.4 + 0.6 * heat);
 }
 
@@ -276,14 +281,14 @@ fn bolt_light(p: vec2<f32>, down: f32, bright: f32, seed: f32, px: f32) -> vec3<
         // Across the path, which is steeper than it looks at the kinks.
         let d = abs(p.x - x) * 0.8;
         let core = 1.0 - smoothstep(width, width + 1.5 * px + 0.004, d);
-        light += vec3<f32>(1.6, 1.9, 2.6) * core + vec3<f32>(0.2, 0.4, 1.4) * exp(-d * 26.0) * (width / 0.011);
+        light += vec3<f32>(3.2, 4.0, 6.0) * core + vec3<f32>(0.2, 0.4, 1.4) * exp(-d * 26.0) * (width / 0.011);
     }
     return light * bright;
 }
 
 // A ball of energy wound with wind: white at the heart, streaks spiralling
 // round it, and a halo. Its own radius is ORB_R; the rest of the quad holds
-// the halo. Colour premultiplied by the cover in alpha, with light added.
+// the halo. Gives its light, and in alpha how much it covers.
 const ORB_R: f32 = 0.56;
 
 fn orb(p: vec2<f32>, time: f32, palette: f32, seed: f32, px: f32) -> vec4<f32> {
@@ -307,35 +312,83 @@ fn orb(p: vec2<f32>, time: f32, palette: f32, seed: f32, px: f32) -> vec4<f32> {
     let ragged = 0.16 * (fbm(vec2<f32>(cos(one), sin(one)) * 3.5 + time * 3.0, s + 9u) - 0.5);
     let inner = 1.0 - smoothstep(0.94 - px, 1.06 + px, r + ragged);
     var color = mix(deep, pale, smoothstep(0.42, 0.7, wind));
-    color = mix(color, vec3<f32>(1.1), 0.85 * smoothstep(0.6, 0.78, back));
-    color = mix(color, vec3<f32>(1.2), 1.0 - smoothstep(0.08, 0.62, r));
+    color = emit(color);
+    // Hotter toward the heart, where even the blue runs to white.
+    let hot = emit(pale) + vec3<f32>(1.3, 1.5, 1.5);
+    color = mix(color, hot, 0.85 * smoothstep(0.6, 0.78, back));
+    color = mix(color, hot * 1.8, 1.0 - smoothstep(0.05, 0.52, r));
     color += pale * exp(-abs(r - 0.92) * 13.0) * 0.5;
-    let cover = inner * (0.72 + 0.28 * (1.0 - smoothstep(0.45, 1.0, r)));
-    let halo = deep * exp(-max(r - 0.9, 0.0) * 3.0) * (1.0 - inner) * 0.9 * (1.0 - smoothstep(0.75, 1.05, length(p)));
-    return vec4<f32>(color * cover + halo, cover);
+    let cover = inner * (0.8 + 0.2 * (1.0 - smoothstep(0.45, 1.0, r)));
+    // The halo hides a little of what it is on, so it is blue on a white wall.
+    let halo = exp(-max(r - 0.9, 0.0) * 3.4) * (1.0 - inner) * (1.0 - smoothstep(0.7, 1.0, length(p)));
+    return vec4<f32>(color * cover + deep * halo * 1.5, cover + 0.15 * halo);
 }
 
-// A blast coming at the camera: a white core that swells, rays rushing out
-// and a ring blown ahead of it, `age` of the way through.
+// Noise in three dimensions, `z` the third.
+fn deep_noise(p: vec2<f32>, z: f32, s: u32) -> f32 {
+    let k = floor(z);
+    let f = z - k;
+    let layer = s + u32(i32(k) + 4096) * 31u;
+    return mix(value_noise(p, layer), value_noise(p, layer + 31u), f * f * (3.0 - 2.0 * f));
+}
+
+// A blast coming at the camera, `age` of the way through: energy rushing out
+// of a white-hot heart in twisting strands, its edge torn into tongues, with
+// rays and rings blown ahead of it. Gives its light, and in alpha how much it
+// covers.
 fn beam(p: vec2<f32>, age: f32, time: f32, seed: f32) -> vec4<f32> {
     let r = length(p);
-    let turn = p / max(r, 1e-4);
     let s = u32(seed * 997.0);
-    // It stays small enough that the room is still seen round it.
-    let core_r = 0.08 + 0.12 * smoothstep(0.0, 0.3, age);
-    // Never past the inner edge below: a smoothstep with its ends crossed
-    // fills the whole angle.
-    let boil = core_r * 0.4 * (value_noise(turn * 4.0 + vec2<f32>(time * 11.0, 0.0), s) - 0.5);
-    let core = 1.0 - smoothstep(core_r * 0.75, core_r + boil, r);
-    let shell = 1.0 - smoothstep(core_r + boil, core_r * 1.55 + boil, r);
-    let spoke = value_noise(turn * 17.0 + vec2<f32>(floor(time * 18.0) * 1.73, 0.0), s + 3u);
-    let rays = smoothstep(0.55, 0.9, spoke) * smoothstep(core_r, core_r + 0.12, r) * (1.0 - smoothstep(0.55, 1.05, r));
-    let ring = exp(-abs(r - (0.22 + age * 1.3)) * 18.0) * (1.0 - age) * (1.0 - smoothstep(0.95, 1.1, r));
-    let color = mix(vec3<f32>(0.05, 0.55, 1.0), vec3<f32>(1.25), core);
-    let cover = max(core, shell * 0.88);
-    let light = vec3<f32>(0.3, 0.7, 1.3) * (rays * 0.9 + ring) + vec3<f32>(0.02, 0.2, 0.8) * exp(-r * 2.4) * 0.6 * (1.0 - smoothstep(0.75, 1.05, r));
-    let fade = 1.0 - smoothstep(0.7, 1.0, age);
-    return vec4<f32>((color * cover + light) * fade, cover * fade);
+    // It dies by drawing back into itself.
+    let dying = smoothstep(0.66, 1.0, age);
+    let size = (0.07 + 0.16 * smoothstep(0.0, 0.3, age)) * (1.0 - 0.75 * dying) * (1.0 + 0.04 * sin(time * 31.0));
+    // Things near its middle are far off and those at its edge are close, so
+    // what comes straight at the camera spreads evenly in the log of r.
+    let far = log(max(r, 0.004));
+    let twist = 0.9 * far - time * 1.3;
+    let turn = p / max(r, 1e-4);
+    let c = cos(twist);
+    let sn = sin(twist);
+    let wound = vec2<f32>(c * turn.x - sn * turn.y, sn * turn.x + c * turn.y);
+
+    // The torn edge, its tongues streaming outward.
+    let rough = deep_noise(wound * 2.6, far * 1.8 - time * 5.0, s) - 0.5;
+    let fine = deep_noise(wound * 7.0, far * 2.6 - time * 8.0, s + 3u) - 0.5;
+    let x = r / (size * (1.0 + 0.55 * rough + 0.4 * fine));
+    let body = 1.0 - smoothstep(0.86, 1.12, x);
+    // Strands along the flow, sharp where two noises meet.
+    let one = 1.0 - abs(2.0 * deep_noise(wound * 5.0, far * 1.5 - time * 6.0, s + 7u) - 1.0);
+    let two = 1.0 - abs(2.0 * deep_noise(vec2<f32>(wound.y, wound.x) * 9.0, far * 2.0 - time * 9.0, s + 11u) - 1.0);
+    let strands = smoothstep(0.62, 0.98, one) + 0.7 * smoothstep(0.66, 0.98, two);
+
+    let heart = exp(-x * x * 9.0);
+    var light = vec3<f32>(0.02, 0.42, 1.9) * (1.15 - 0.55 * x);
+    light += vec3<f32>(0.3, 1.35, 3.0) * strands * (0.35 + 0.65 * smoothstep(0.1, 0.5, x));
+    light += vec3<f32>(2.6, 4.2, 7.0) * heart;
+    // The edge burns brighter than what is just inside it.
+    light += vec3<f32>(0.25, 1.1, 2.4) * exp(-abs(x - 0.95) * 9.0);
+    light *= body;
+
+    // Rays: thin, streaming, each fading in and out in its own time.
+    let out = smoothstep(0.9, 1.5, x) * (1.0 - smoothstep(0.5, 1.02, r));
+    let spoke = deep_noise(turn * 19.0, time * 3.0, s + 17u);
+    let streaming = 0.45 + 0.55 * deep_noise(turn * 9.0, far * 3.0 - time * 11.0, s + 23u);
+    let rays = smoothstep(0.66, 0.95, spoke) * out * streaming;
+    // Rings, blown out one after another.
+    var ring = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let since = age - 0.2 * f32(i);
+        if since > 0.0 {
+            let at = 0.16 + since * 1.9;
+            ring += exp(-abs(r - at) * (30.0 - 14.0 * at)) * exp(-since * 5.0);
+        }
+    }
+    ring *= smoothstep(0.8, 1.2, x) * (1.0 - smoothstep(0.85, 1.05, r));
+    light += vec3<f32>(0.15, 0.75, 2.2) * (1.6 * rays + 0.9 * ring);
+    // Rays and rings hide a little too, or they would not show on a white wall.
+    let cover = max(body * 0.94, min(0.55 * rays + 0.35 * ring, 0.6));
+    let fade = 1.0 - smoothstep(0.86, 1.0, age);
+    return vec4<f32>(light, cover) * fade;
 }
 
 // A crackling arc from one end of the sprite to the other: see `bolt_path`.
@@ -348,7 +401,7 @@ fn arc(p: vec2<f32>, seed: f32, px: f32) -> vec4<f32> {
     let core = 1.0 - smoothstep(thin, thin + 1.2 * px, d);
     let blue = 1.0 - smoothstep(thin * 1.8, thin * 4.0 + 2.0 * px, d);
     let glow = exp(-d / max(px * 8.0, 0.045));
-    let color = mix(vec3<f32>(0.08, 0.32, 1.0), vec3<f32>(1.3, 1.45, 1.7), core);
+    let color = mix(vec3<f32>(0.08, 0.4, 2.2), vec3<f32>(2.4, 3.2, 5.0), core);
     let cover = max(core, blue * 0.75);
     let taper = 1.0 - smoothstep(0.86, 1.0, abs(p.y));
     return vec4<f32>((color * cover + vec3<f32>(0.05, 0.22, 0.9) * glow * 0.55) * taper, cover * taper);
@@ -458,9 +511,11 @@ fn finger(at: vec2<f32>) -> f32 {
     return cover * smoothstep(0.1, 0.45, textureSampleLevel(mask_tex, linear_sampler, at / size, 0.0).r);
 }
 
+// What a sprite covers, in its colour, and the light it gives; alpha hides
+// what is behind it in both.
 struct SpriteFsOut {
-    @location(0) preview: vec4<f32>,
-    @location(1) program: vec4<f32>,
+    @location(0) picture: vec4<f32>,
+    @location(1) light: vec4<f32>,
 };
 
 const BLUR_SAMPLES: i32 = 8;
@@ -477,10 +532,10 @@ const STREAK_PALE: vec3<f32> = vec3<f32>(0.86, 0.94, 1.0);
 // An upright speed line, widest in the middle and drawn to a point at both
 // ends: ink at `colour` 0 and pale at 1, premultiplied by its cover. Where it
 // is finer than a pixel it grows fainter rather than breaking up.
-fn streak(p: vec2<f32>, half_length: f32, half_width: f32, colour: f32, px: f32) -> vec4<f32> {
+fn streak(p: vec2<f32>, half_length: f32, half_width: f32, colour: f32, px: f32) -> SpriteFsOut {
     let along = p.y / half_length;
     if abs(along) >= 1.0 {
-        return vec4<f32>(0.0);
+        return SpriteFsOut();
     }
     let taper = 1.0 - along * along;
     let wide = half_width * taper;
@@ -488,7 +543,7 @@ fn streak(p: vec2<f32>, half_length: f32, half_width: f32, colour: f32, px: f32)
     let cover = (1.0 - smoothstep(drawn - 0.7 * px, drawn + 0.7 * px, abs(p.x))) * (wide / max(drawn, 1e-6));
     // Pale lines have a little cool light about them.
     let halo = colour * 0.16 * taper * pow(max(1.0 - abs(p.x), 0.0), 3.0);
-    return vec4<f32>(mix(STREAK_INK, STREAK_PALE, colour) * cover + vec3<f32>(0.2, 0.45, 1.0) * halo, cover);
+    return SpriteFsOut(vec4<f32>(mix(STREAK_INK, STREAK_PALE, colour) * cover, cover), vec4<f32>(vec3<f32>(0.2, 0.45, 1.0) * halo, cover));
 }
 
 @fragment
@@ -498,9 +553,12 @@ fn fs_sprite(in: SpriteOut) -> SpriteFsOut {
     let seed = in.info.w;
     var out: SpriteFsOut;
     if kind > 4.5 {
-        // Light. Embers and bolts are only added to the picture; the rest
-        // also cover what is behind them, by their alpha, so they show on a
-        // bright wall too.
+        if kind > 8.5 && kind < 9.5 {
+            let line = streak(in.local, in.extra.x, phase, in.extra.y, in.px);
+            return SpriteFsOut(line.picture * in.info.y, line.light * in.info.y);
+        }
+        // Light. Embers and bolts only add it; the rest also cover what is
+        // behind them, by their alpha, so they show on a bright wall too.
         var light = vec4<f32>(0.0);
         if kind < 5.5 {
             light = vec4<f32>(ember_light(in.local, in.extra.x, seed), 0.0);
@@ -513,13 +571,11 @@ fn fs_sprite(in: SpriteOut) -> SpriteFsOut {
             }
         } else if kind < 8.5 {
             light = beam(in.local, in.extra.x, phase, seed);
-        } else if kind < 9.5 {
-            light = streak(in.local, in.extra.x, phase, in.extra.y, in.px);
         } else {
             light = arc(in.local, seed, in.px);
         }
-        out.preview = light * in.info.y;
-        out.program = out.preview;
+        out.light = light * in.info.y;
+        out.picture = vec4<f32>(0.0, 0.0, 0.0, out.light.a);
         return out;
     }
     var cover = 0.0;
@@ -563,7 +619,7 @@ fn fs_sprite(in: SpriteOut) -> SpriteFsOut {
         cover /= f32(BLUR_SAMPLES);
     }
     let a = cover * in.info.y;
-    out.preview = vec4<f32>(color * a, a);
-    out.program = out.preview;
+    out.picture = vec4<f32>(color * a, a);
+    out.light = vec4<f32>(0.0, 0.0, 0.0, a);
     return out;
 }

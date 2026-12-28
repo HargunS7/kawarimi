@@ -52,7 +52,8 @@ struct Params {
     // Linear colour of the flames round the person.
     aura_color: vec4<f32>,
     // For each light, where it is (height units) and how far it reaches,
-    // then its linear colour times its strength (src/light.rs).
+    // then its linear colour times its strength, and how much the picture
+    // darkens for it (src/light.rs).
     lights: array<vec4<f32>, 8>,
     // Fingers that may be in front of an energy ball (`Bone` in
     // src/effects/mod.rs): for each bone its two ends, in height units, then

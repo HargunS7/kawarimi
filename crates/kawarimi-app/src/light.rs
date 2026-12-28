@@ -17,6 +17,9 @@ pub struct Light {
     pub reach: f32,
     /// Linear colour, times its strength.
     pub colour: [f32; 3],
+    /// How much the rest of the picture darkens for it, 0..1, as when a
+    /// camera meets something bright: on a pale wall little else shows light.
+    pub dims: f32,
 }
 
 impl Light {
@@ -31,24 +34,27 @@ fn times(colour: [f32; 3], k: f32) -> [f32; 3] {
 
 /// The light a sprite throws, if it is one that glows.
 fn of(s: &Sprite) -> Option<Light> {
-    let (colour, reach) = if s.kind == SPRITE_ORB {
+    let (colour, reach, dims) = if s.kind == SPRITE_ORB {
         if s.extra[0] == ORB_THUNDER {
             // Lightning's light is never steady.
             let flicker = 0.65 + 0.7 * ((s.phase * 14.0).floor() * 12.9898).sin().abs();
-            (times([0.5, 0.45, 1.4], flicker), s.size * 6.0)
+            (times([0.5, 0.45, 1.4], flicker), s.size * 6.0, 0.12)
         } else if s.extra[0] == ORB_WAVE {
-            ([0.25, 0.75, 1.6], s.size * 4.5)
+            ([0.25, 0.75, 1.6], s.size * 4.5, 0.14)
         } else {
-            ([0.2, 0.65, 1.5], s.size * 4.5)
+            ([0.2, 0.65, 1.5], s.size * 4.5, 0.12)
         }
     } else if s.kind == SPRITE_BEAM {
-        ([0.7, 1.1, 1.8], 1.5)
+        // Swells and dies with the blast.
+        let age = s.extra[0];
+        let k = (age / 0.12).clamp(0.0, 1.0) * ((1.0 - age) / 0.34).clamp(0.0, 1.0);
+        (times([0.35, 0.95, 1.9], k), 1.5, 0.55 * k)
     } else if s.kind == SPRITE_BOLT {
-        (times([0.8, 0.9, 1.6], s.extra[1].clamp(0.0, 1.0)), s.size * 1.5)
+        (times([0.8, 0.9, 1.6], s.extra[1].clamp(0.0, 1.0)), s.size * 1.5, 0.12)
     } else {
         return None;
     };
-    let light = Light { at: s.pos, reach, colour: times(colour, s.alpha) };
+    let light = Light { at: s.pos, reach, colour: times(colour, s.alpha), dims: dims * s.alpha };
     (light.strength() > 0.01).then_some(light)
 }
 
@@ -62,7 +68,7 @@ fn of_aura(aura: f32, mask: &PersonMask, aspect: f32) -> Option<Light> {
     }
     (aura > 0.0 && n > 0).then(|| {
         let at = [x / n as f32 / mask.width as f32 * aspect, y / n as f32 / mask.height as f32];
-        Light { at, reach: 1.0, colour: times([0.9, 0.55, 0.12], aura) }
+        Light { at, reach: 1.0, colour: times([0.9, 0.55, 0.12], aura), dims: 0.2 * aura }
     })
 }
 

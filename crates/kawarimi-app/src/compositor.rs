@@ -5,11 +5,14 @@
 //!    background plate where no one is, and the plate's mip levels are
 //!    rebuilt; effects show the plate where the person was. Where the plate
 //!    has never seen the background, a guess from [`crate::fill`] stands in.
-//! 2. One pass draws the picture, then the effect's sprites over it, twice:
-//!    the preview, into the next texture of a small ring so the window can
-//!    show one while the next is drawn, and the program, the clean picture
-//!    other apps get through the virtual camera (no debug tint). The program
-//!    can be read back to the CPU.
+//! 2. One pass draws the picture, then the effect's sprites over it, and
+//!    beside it the light they give, which can be far brighter than white.
+//! 3. The light is shrunk and grown again into a glow round what is bright.
+//! 4. The last pass puts light and glow on the picture, twice: the preview,
+//!    into the next texture of a small ring so the window can show one while
+//!    the next is drawn, and the program, the clean picture other apps get
+//!    through the virtual camera (no debug tint). The program can be read
+//!    back to the CPU.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
@@ -19,7 +22,7 @@ use eframe::wgpu;
 use kawarimi_camera::Frame;
 use kawarimi_vision::PersonMask;
 
-use crate::effects::{Bone, FINGERS, Scene, Sprite};
+use crate::effects::{Bone, FINGERS, SPRITE_EMBER, Scene, Sprite};
 use crate::fill::{covered, Fill, Grid, Pin, PlateCopy};
 use crate::tone::Tone;
 
@@ -124,6 +127,14 @@ const SEAM_BLOCK: u32 = 4;
 /// camera's light without flickering as the mask's edge does.
 const SEAM_RATE: f64 = 0.25;
 
+/// The light's format: half floats, as it goes far past white.
+const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// How many times the light is halved for the glow. Each doubles how far the
+/// glow reaches; the last is about 20 pixels across.
+const GLOW_LEVELS: u32 = 6;
+/// How much of each level comes from the wider ones below it.
+const GLOW_WIDE: f64 = 0.68;
+
 /// How much of each frame's match goes into the photo's tones and light: they
 /// catch up with the camera in about a second.
 const MATCH_RATE: f32 = 0.1;
@@ -157,6 +168,20 @@ pub struct Compositor {
     down_pipeline: wgpu::RenderPipeline,
     seam_pipeline: wgpu::RenderPipeline,
     sprite_pipeline: wgpu::RenderPipeline,
+    shrink_pipeline: wgpu::RenderPipeline,
+    grow_pipeline: wgpu::RenderPipeline,
+    finish_pipeline: wgpu::RenderPipeline,
+    /// The picture before its light is put on it, and the light.
+    picture_view: wgpu::TextureView,
+    shine_view: wgpu::TextureView,
+    /// The glow: one view per level to draw into; for each, what to shrink
+    /// into it; and each level alone, to grow into the one before.
+    glow_levels: Vec<wgpu::TextureView>,
+    shrink_groups: Vec<wgpu::BindGroup>,
+    grow_groups: Vec<wgpu::BindGroup>,
+    finish_group: wgpu::BindGroup,
+    /// Whether the glow has light in it from the last frame.
+    glowing: bool,
     /// One view per plate mip level, to draw into.
     plate_levels: Vec<wgpu::TextureView>,
     /// The whole plate, for the picture.
@@ -379,21 +404,22 @@ impl Compositor {
             bind_group_layouts: &[Some(&layout), Some(&plate_layout), Some(&seam_layout)],
             immediate_size: 0,
         });
-        let fullscreen = |label, layout: &wgpu::PipelineLayout, entry, targets: &[Option<wgpu::ColorTargetState>]| {
+        let fullscreen_of = |module: &wgpu::ShaderModule, label, layout: &wgpu::PipelineLayout, entry, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
-                vertex: wgpu::VertexState { module: &picture, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                vertex: wgpu::VertexState { module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState { module: &picture, entry_point: Some(entry), compilation_options: Default::default(), targets }),
+                fragment: Some(wgpu::FragmentState { module, entry_point: Some(entry), compilation_options: Default::default(), targets }),
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let fullscreen = |label, layout: &wgpu::PipelineLayout, entry, targets: &[Option<wgpu::ColorTargetState>]| fullscreen_of(&picture, label, layout, entry, targets);
         let opaque = |format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL });
-        let pipeline = fullscreen("composite", &with_seam, "fs_composite", &[opaque(RENDER_FORMAT), opaque(PROGRAM_RENDER_FORMAT)]);
+        let pipeline = fullscreen("composite", &with_seam, "fs_composite", &[opaque(RENDER_FORMAT), opaque(LIGHT_FORMAT)]);
         let plate_blend = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
@@ -434,11 +460,56 @@ impl Compositor {
                 module: &sprite_shader,
                 entry_point: Some("fs_sprite"),
                 compilation_options: Default::default(),
-                targets: &[over(RENDER_FORMAT), over(PROGRAM_RENDER_FORMAT)],
+                targets: &[over(RENDER_FORMAT), over(LIGHT_FORMAT)],
             }),
             multiview_mask: None,
             cache: None,
         });
+
+        // The light and its glow.
+        let finish = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("finish"),
+            source: wgpu::ShaderSource::Wgsl([common, include_str!("shaders/finish.wgsl")].concat().into()),
+        });
+        let light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &[tex_entry(0), tex_entry(1), tex_entry(2)] });
+        let with_light = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("frame and light"),
+            bind_group_layouts: &[Some(&layout), Some(&light_layout)],
+            immediate_size: 0,
+        });
+        let shrink_pipeline = fullscreen_of(&finish, "glow shrinks", &with_light, "fs_shrink", &[opaque(LIGHT_FORMAT)]);
+        let grow_pipeline = fullscreen_of(
+            &finish,
+            "glow grows",
+            &with_light,
+            "fs_grow",
+            &[Some(wgpu::ColorTargetState { format: LIGHT_FORMAT, blend: Some(wgpu::BlendState { color: follow, alpha: follow }), write_mask: wgpu::ColorWrites::ALL })],
+        );
+        let finish_pipeline = fullscreen_of(&finish, "finish", &with_light, "fs_finish", &[opaque(RENDER_FORMAT), opaque(PROGRAM_RENDER_FORMAT)]);
+        let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let picture_view = texture(device, "picture", width, height, RENDER_FORMAT, drawn).create_view(&Default::default());
+        let shine_view = texture(device, "light", width, height, LIGHT_FORMAT, drawn).create_view(&Default::default());
+        // A texture for each level, not mip levels of one: some drivers will
+        // not read one level while drawing another.
+        let glow_levels: Vec<wgpu::TextureView> = (1..=GLOW_LEVELS)
+            .map(|l| texture(device, "glow", (width >> l).max(1), (height >> l).max(1), LIGHT_FORMAT, drawn).create_view(&Default::default()))
+            .collect();
+        let light_bind = |light: &wgpu::TextureView, glow: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("light"),
+                layout: &light_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(light) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&picture_view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(glow) },
+                ],
+            })
+        };
+        // Neither shrinking nor growing reads the last two, so they only
+        // must not be what is being drawn into.
+        let shrink_groups = std::iter::once(&shine_view).chain(&glow_levels[..glow_levels.len() - 1]).map(|from| light_bind(from, from)).collect();
+        let grow_groups = glow_levels.iter().map(|from| light_bind(from, from)).collect();
+        let finish_group = light_bind(&shine_view, &glow_levels[0]);
 
         let levels = PLATE_LEVELS.min(32 - width.min(height).leading_zeros());
         let plate = device.create_texture(&wgpu::TextureDescriptor {
@@ -531,6 +602,17 @@ impl Compositor {
             down_pipeline,
             seam_pipeline,
             sprite_pipeline,
+            shrink_pipeline,
+            grow_pipeline,
+            finish_pipeline,
+            picture_view,
+            shine_view,
+            glow_levels,
+            shrink_groups,
+            grow_groups,
+            finish_group,
+            // Unknown until first drawn.
+            glowing: true,
             plate_levels,
             plate_group,
             down_groups,
@@ -627,7 +709,7 @@ impl Compositor {
         };
         for (i, l) in crate::light::lights(&scene.sprites, params.aura, mask, params.aspect).into_iter().enumerate() {
             params.lights[2 * i] = [l.at[0], l.at[1], l.reach, 0.0];
-            params.lights[2 * i + 1] = [l.colour[0], l.colour[1], l.colour[2], 0.0];
+            params.lights[2 * i + 1] = [l.colour[0], l.colour[1], l.colour[2], l.dims];
         }
         for (to, bone) in params.bones.iter_mut().zip(&scene.fingers) {
             *to = *bone;
@@ -739,13 +821,13 @@ impl Compositor {
                 label: Some("composite"),
                 color_attachments: &[
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &self.render_views[slot],
+                        view: &self.picture_view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                     }),
                     Some(wgpu::RenderPassColorAttachment {
-                        view: &self.program_view,
+                        view: &self.shine_view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
@@ -766,6 +848,28 @@ impl Compositor {
                 pass.set_vertex_buffer(0, self.sprites.slice(..));
                 pass.draw(0..6, 0..scene.sprites.len() as u32);
             }
+        }
+        // Nothing glows most of the time; the frame after the last light
+        // clears the glow.
+        let glows = gives_light(scene, params.aura);
+        if glows || self.glowing {
+            self.spread(&mut encoder);
+        }
+        self.glowing = glows;
+        {
+            let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("finish"),
+                color_attachments: &[&self.render_views[slot], &self.program_view].map(|view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops })),
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.finish_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &self.finish_group, &[]);
+            pass.draw(0..3, 0..1);
         }
         let copy_plate = self.want_plate && self.plate_mapping.is_none();
         if copy_plate {
@@ -820,6 +924,32 @@ impl Compositor {
             self.grid_mapping = Some(state);
         }
         slot
+    }
+
+    /// Makes the glow from the frame's light: halved level by level, then
+    /// grown back up, each level taking in the wider ones below it.
+    fn spread(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut draw = |target: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, from: &wgpu::BindGroup, load| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("glow"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_blend_constant(wgpu::Color { r: GLOW_WIDE, g: GLOW_WIDE, b: GLOW_WIDE, a: GLOW_WIDE });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, from, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        for (level, from) in self.glow_levels.iter().zip(&self.shrink_groups) {
+            draw(level, &self.shrink_pipeline, from, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+        }
+        for (level, from) in self.glow_levels.iter().zip(&self.grow_groups[1..]).rev() {
+            draw(level, &self.grow_pipeline, from, wgpu::LoadOp::Load);
+        }
     }
 
     fn copy_grid(&self, encoder: &mut wgpu::CommandEncoder, buffer: &wgpu::Buffer, offset: usize) {
@@ -1060,6 +1190,11 @@ impl Compositor {
     }
 }
 
+/// Whether anything in a scene may give light.
+fn gives_light(scene: &Scene, aura: f32) -> bool {
+    aura > 0.0 || scene.sweep.is_some() || scene.dissolve.is_some() || scene.sprites.iter().any(|s| s.kind >= SPRITE_EMBER)
+}
+
 /// `v` as a half float, for values from about 6e-5 to 65000, as the light's.
 fn half(v: f32) -> u16 {
     let bits = v.to_bits();
@@ -1117,8 +1252,11 @@ fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, camera: &wgpu::Te
 
 #[cfg(test)]
 mod tests {
-    use super::{brightness, half, lit, outgrown};
+    use super::{Compositor, Look, brightness, half, lit, outgrown};
+    use crate::effects::{ORB_SPHERE, SPRITE_ORB, Scene, Sprite};
     use crate::fill::Grid;
+    use crate::offline::block_on;
+    use eframe::wgpu;
     use kawarimi_camera::Frame;
 
     fn flat(bgra: [u8; 4]) -> Frame {
@@ -1168,5 +1306,45 @@ mod tests {
             let back = Grid::decode(&bytes, 8, 1, 1).cells[0][0];
             assert!((back - v).abs() <= v / 2048.0, "{v} came back {back}");
         }
+    }
+
+    /// The program's pixels, as rows of BGRA, for a frame with `scene` on it.
+    fn program(compositor: &mut Compositor, frame: &Frame, scene: &Scene) -> Vec<u8> {
+        compositor.render(frame, None, false, Look::default(), scene, true);
+        let mut out = Vec::new();
+        let row = frame.width as usize * 4;
+        compositor.read_program(|bgra, stride| out = bgra.chunks(stride).take(frame.height as usize).flat_map(|r| r[..row].to_vec()).collect());
+        out
+    }
+
+    #[test]
+    fn light_spreads_and_leaves_the_rest_of_the_time_alone() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("no GPU here: skipped");
+            return;
+        };
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let (w, h) = (640u32, 360u32);
+        let mut compositor = Compositor::new(&device, &queue, w, h);
+        // Every shade, up to a wall of white, which must not glow by itself.
+        let shades = (0..w * h).flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            if x > w / 2 { [255, 255, 255, 255] } else { [(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255] }
+        });
+        let camera = Frame::new(w, h, shades.collect(), 0.0, 0);
+        let plain = program(&mut compositor, &camera, &Scene::default());
+        let most = plain.iter().zip(&camera.data[..]).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most == 0, "the camera's picture came out up to {most} steps off");
+
+        let dark = Frame::new(w, h, [10, 10, 10, 255].repeat((w * h) as usize), 0.0, 1);
+        let ball = Sprite { pos: [0.89, 0.5], size: 0.15, alpha: 1.0, kind: SPRITE_ORB, seed: 0.3, extra: [ORB_SPHERE, 0.0], ..Sprite::default() };
+        let blue = |picture: &[u8], x: u32| picture[((h / 2 * w + x) * 4) as usize];
+        let lit = program(&mut compositor, &dark, &Scene { sprites: vec![ball], ..Scene::default() });
+        assert!(blue(&lit, w / 2) > 200, "the ball is {}", blue(&lit, w / 2));
+        // Outside its own quad, a third of the height away from its middle.
+        assert!(blue(&lit, w / 2 + h / 3) > 14, "beside it is {}", blue(&lit, w / 2 + h / 3));
+        let after = program(&mut compositor, &dark, &Scene::default());
+        assert!(after == dark.data[..], "light stayed behind");
     }
 }

@@ -23,6 +23,14 @@
 // levels fill in further. Only fs_composite reads it.
 @group(2) @binding(0) var seam_tex: texture_2d<f32>;
 
+// The light this pixel gives, on top of its colour: see finish.wgsl.
+var<private> glow: vec3<f32>;
+
+// The light that looks like `c` in the dark.
+fn emit(c: vec3<f32>) -> vec3<f32> {
+    return -log(max(1.0 - c, vec3<f32>(0.03)));
+}
+
 fn mask_at(uv: vec2<f32>) -> f32 {
     return textureSampleLevel(mask_tex, linear_sampler, uv, 0.0).r;
 }
@@ -202,12 +210,14 @@ fn aura_over(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
         flame *= (1.0 - here) * (0.35 + 1.0 * tongues);
     }
     let tint = params.aura_color.rgb;
-    var color = mix(camera, tint, clamp(flame * params.aura, 0.0, 0.85));
+    let cover = clamp(flame * params.aura, 0.0, 0.85);
+    var color = camera * (1.0 - cover);
+    glow += emit(tint) * cover;
     // White hot at the heart of each tongue.
-    color += (tint * 0.5 + vec3<f32>(0.35)) * smoothstep(0.55, 1.0, flame) * params.aura;
+    glow += (tint + vec3<f32>(0.5)) * 1.6 * smoothstep(0.55, 1.0, flame) * params.aura;
     // Its light on their edge, and a little on all of them.
     let inner = min(mask_at(uv + vec2<f32>(0.011 / params.aspect, 0.0)), min(mask_at(uv - vec2<f32>(0.011 / params.aspect, 0.0)), mask_at(uv - vec2<f32>(0.0, 0.014))));
-    color += tint * here * (1.0 - smoothstep(0.12, 0.42, inner)) * 0.9 * params.aura;
+    glow += tint * here * (1.0 - smoothstep(0.12, 0.42, inner)) * 1.2 * params.aura;
     color = mix(color, color * (vec3<f32>(0.9) + 0.35 * tint), here * params.aura * 0.6);
     return color;
 }
@@ -286,10 +296,12 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
             var paper = mix(camera, grey * vec3<f32>(0.85, 0.45, 0.2), smoothstep(0.0, 0.6, near));
             paper = mix(paper, vec3<f32>(0.006, 0.004, 0.003), smoothstep(0.45, 0.88, near));
             let veins = smoothstep(0.58, 0.72, fbm(q * 30.0, params.seed + 11u)) * smoothstep(0.55, 0.95, near);
-            return paper + fire(flicker * max(smoothstep(-0.02, -0.002, d), 0.6 * veins));
+            glow += 1.5 * fire(flicker * max(smoothstep(-0.02, -0.002, d), 0.6 * veins));
+            return paper;
         }
         // Its light on what is behind it.
-        return behind_at(uv, camera) + fire(0.5 * flicker) * 0.35 * exp(-d * 30.0) * (1.0 - smoothstep(0.1, 0.16, d));
+        glow += fire(0.5 * flicker) * 0.35 * exp(-d * 30.0) * (1.0 - smoothstep(0.1, 0.16, d));
+        return behind_at(uv, camera);
     }
     if params.sweep < 4.5 {
         let rel = q - params.origin;
@@ -302,10 +314,10 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
         let angle = atan2(rel.y, rel.x);
         let wavy = edge * (1.0 + 0.05 * k * sin(angle * 5.0 + k * 16.0) + 0.03 * k * sin(angle * 11.0 - k * 23.0));
         let rim = 0.012 + 0.03 * edge;
-        let glow = vec3<f32>(0.35, 0.75, 1.9) * smoothstep(0.02, 0.2, k) * (1.0 - smoothstep(0.93, 1.0, k));
-        let light = glow * exp(-abs(r - wavy) / rim);
+        let shine = vec3<f32>(0.9, 1.9, 5.0) * smoothstep(0.02, 0.2, k) * (1.0 - smoothstep(0.93, 1.0, k));
+        glow += shine * exp(-abs(r - wavy) / rim);
         if r > wavy || k >= 1.0 {
-            return behind_at(uv, camera) + light;
+            return behind_at(uv, camera);
         }
         // Twisted more towards the middle, and shrunk with the edge.
         let inside = r / max(wavy, 1e-4);
@@ -317,7 +329,7 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
         // Mirrored at the picture's sides, rather than smeared.
         let source_uv = 1.0 - abs(1.0 - abs(from_q / vec2<f32>(params.aspect, 1.0)));
         // Darker towards the edge as it closes.
-        return camera_at(source_uv) * (1.0 - 0.55 * k * inside * inside) + light;
+        return camera_at(source_uv) * (1.0 - 0.55 * k * inside * inside);
     }
     if k < 0.5 {
         return camera;
@@ -327,11 +339,11 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
 
 // What the glowing things light: surfaces take their colour, the person, who
 // is nearer to them, more than the wall behind. The rest of the picture
-// darkens a little, as a camera does when something bright comes into it.
+// darkens, as a camera does when something bright comes into it.
 fn lit(color: vec3<f32>, uv: vec2<f32>, person: f32) -> vec3<f32> {
     let q = vec2<f32>(uv.x * params.aspect, uv.y);
     var light = vec3<f32>(0.0);
-    var glare = 0.0;
+    var stopped = 0.0;
     for (var i = 0; i < 4; i++) {
         let place = params.lights[2 * i];
         if place.z <= 0.0 {
@@ -340,17 +352,15 @@ fn lit(color: vec3<f32>, uv: vec2<f32>, person: f32) -> vec3<f32> {
         let colour = params.lights[2 * i + 1].rgb;
         let d = distance(q, place.xy) / place.z;
         light += colour * (1.0 - smoothstep(0.5, 1.5, d)) / (1.0 + 5.0 * d * d);
-        glare = max(glare, min(dot(colour, vec3<f32>(0.33)), 1.0));
+        stopped = max(stopped, params.lights[2 * i + 1].a);
     }
     let takes = mix(0.55, 1.0, smoothstep(0.25, 0.65, person));
-    return color * (1.0 - 0.12 * glare) * (vec3<f32>(1.0) + 0.9 * takes * light) + 0.025 * takes * light;
+    return color * (1.0 - stopped) * (vec3<f32>(1.0) + 0.9 * takes * light) + 0.025 * takes * light;
 }
 
 struct FsOut {
-    // What the window shows, with debug views.
-    @location(0) preview: vec4<f32>,
-    // What other apps get through the virtual camera.
-    @location(1) program: vec4<f32>,
+    @location(0) picture: vec4<f32>,
+    @location(1) light: vec4<f32>,
 };
 
 @fragment
@@ -374,7 +384,7 @@ fn fs_composite(in: VsOut) -> FsOut {
             let body = smoothstep(0.25, 0.65, person);
             var figure = mix(camera, params.edge_color.rgb, body * near * near * 0.96);
             let rim = (1.0 - smoothstep(p, p + 0.03, d)) * (1.0 - gone);
-            figure += params.glow_color.rgb * rim * body;
+            glow += params.glow_color.rgb * rim * body * region;
             let behind = behind_at(uv, camera);
             color = mix(mix(camera, behind, whole), mix(figure, behind, gone), region);
         }
@@ -387,8 +397,7 @@ fn fs_composite(in: VsOut) -> FsOut {
     color = mix(color, vec3<f32>(0.93, 0.96, 1.0), params.flash);
 
     var out: FsOut;
-    out.program = vec4<f32>(color, 1.0);
-    let tinted = mix(color, vec3<f32>(0.05, 0.8, 0.35), 0.4);
-    out.preview = vec4<f32>(mix(color, tinted, person * params.mask_tint), 1.0);
+    out.picture = vec4<f32>(color, 1.0);
+    out.light = vec4<f32>(glow, 1.0);
     return out;
 }

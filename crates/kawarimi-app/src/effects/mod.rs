@@ -51,7 +51,8 @@ pub const SPRITE_FEATHER: f32 = 1.0;
 pub const SPRITE_PUFF: f32 = 2.0;
 pub const SPRITE_LOG: f32 = 3.0;
 pub const SPRITE_PETAL: f32 = 4.0;
-/// Embers and bolts give light: they are added to the picture.
+/// Everything from here on gives light: see shaders/finish.wgsl. Embers and
+/// bolts are only that; the rest also cover what is behind them.
 pub const SPRITE_EMBER: f32 = 5.0;
 pub const SPRITE_BOLT: f32 = 6.0;
 /// A ball of spinning energy; `extra` is its colour (`ORB_*`) and `phase`

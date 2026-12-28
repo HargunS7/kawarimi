@@ -430,14 +430,18 @@ fn powers_sheets(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &
         let mut powers = Powers::default();
         let raised = [0.1, 0.35, 0.6, 0.85][i as usize % 4];
         let (turn, x) = if i < 4 { (0.0, 400.0) } else { ([-0.5, 0.5][i as usize % 2], 640.0) };
-        let hand = crate::poses::raised(crate::poses::Pose::Cup, crate::poses::Held { turn, ..crate::poses::Held::at([x, 520.0], 110.0) }, raised);
+        let held = |pose| crate::poses::raised(pose, crate::poses::Held { turn, ..crate::poses::Held::at([x, 520.0], 110.0) }, raised);
+        // The ball only starts over an open hand.
+        let (open, curled) = (held(crate::poses::Pose::Open), held(crate::poses::Pose::Cup));
         for seq in 0..=40 {
+            let hand = if seq < 20 { &open } else { &curled };
             let time = seq as f64 / FPS;
             let mut frame = picture(room, Some(640.0), time, seq, &steady, 0.0);
             let mut mask = rough_mask(Some(640.0), seq);
-            paint_hand(&mut frame, &hand);
-            mask_hand(&mut mask, &hand);
-            let drawn = powers.update(std::slice::from_ref(&hand), Some(&mask), time, Default::default(), (WIDTH, HEIGHT), aspect, false);
+            paint_hand(&mut frame, hand);
+            mask_hand(&mut mask, hand);
+            powers.face(time);
+            let drawn = powers.update(std::slice::from_ref(hand), Some(&mask), time, Default::default(), (WIDTH, HEIGHT), aspect, false);
             let scene = Scene { sprites: drawn.sprites, fingers: drawn.fingers, ..Scene::default() };
             compositor.render(&frame, Some(&mask), true, Look { time: time as f32, ..Default::default() }, &scene, true);
             compositor.read_program(|bgra, stride| {

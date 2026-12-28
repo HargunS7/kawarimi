@@ -77,6 +77,12 @@ const AFTER_BLAST: f64 = 0.8;
 const BLINK: f64 = 0.12;
 /// How long after a face was seen, a hand far away may still start a power.
 const FACE_KEPT: f64 = 0.7;
+/// A palm is held against the way it faced over about this long, in seconds: a
+/// real turn, which takes 0.3 s at the least, keeps within a quarter turn of it.
+const TURNING: f32 = 0.12;
+/// A palm read the other way round for this long has turned over after all.
+/// The longest misreading seen went on for 2.3 s.
+const DOUBT: f32 = 3.0;
 /// How big a hand's crop is, in picture heights, when it is near the camera.
 const NEAR: f32 = 0.24;
 /// How long pressing a power's button plays it for.
@@ -327,8 +333,10 @@ struct Anchor {
     /// Since when the pose has been seen, before it takes.
     since: Option<f64>,
     seen: Option<f64>,
-    /// The way the palm it is on last faced.
+    /// The way the palm it is on has faced of late.
     palm: Option<[f32; 3]>,
+    /// For how long that palm has been read the other way round.
+    doubted: f32,
     on: bool,
     /// How far in it has faded, 0..1.
     level: f32,
@@ -368,15 +376,31 @@ impl Anchor {
         self.since.filter(|_| !self.on).map(|since| ((now - since) / hold) as f32)
     }
 
-    /// The way the palm of `hand` faces. Edge on, the model may take the palm
-    /// for the back; but no hand turns over from one frame to the next, so
-    /// while this is held in it, that is not believed.
+    /// The way the palm of `hand` faces. Edge on, or just out of a blur, the
+    /// model may take the palm for the back; but no hand turns over in a frame
+    /// or three, so while this is held in it, that is not believed.
     fn facing(&self, hand: &Hand) -> [f32; 3] {
         let palm = hand.facing();
-        match self.palm {
-            Some(was) if self.on && palm[1] > -0.35 && palm.iter().zip(was).map(|(a, b)| a * b).sum::<f32>() < 0.0 => palm.map(|v| -v),
-            _ => palm,
-        }
+        if self.doubts(palm) { palm.map(|v| -v) } else { palm }
+    }
+
+    fn doubts(&self, palm: [f32; 3]) -> bool {
+        let turned = |was: [f32; 3]| palm.iter().zip(was).map(|(a, b)| a * b).sum::<f32>() < 0.0;
+        self.on && self.doubted < DOUBT && palm[1] > -0.35 && self.palm.is_some_and(turned)
+    }
+
+    /// Keeps the way the palm it is on faces, for `facing` to go by.
+    fn turn(&mut self, hands: &[Hand], dt: f32) {
+        let Some(hand) = hands.iter().find(|h| h.id == self.follow.place.id) else { return };
+        let (seen, palm) = (hand.facing(), self.facing(hand));
+        self.doubted = if self.doubts(seen) { self.doubted + dt } else { 0.0 };
+        self.palm = Some(match self.palm {
+            Some(was) if self.on && self.doubted < DOUBT => {
+                let k = 1.0 - (-dt / TURNING).exp();
+                [0, 1, 2].map(|i| was[i] + (palm[i] - was[i]) * k)
+            }
+            _ => seen,
+        });
     }
 
     /// The hand it is on, whatever that is doing.
@@ -509,7 +533,7 @@ impl Powers {
 
         let found = self.sphere.pick(hands, space, |h, kept| palm_up(h, self.sphere.facing(h), kept) && (kept || posing(h)));
         let found = found.filter(|_| single(Power::Sphere, self.sphere.on)).map(|h| Place { palm: self.sphere.facing(h), ..space.place(h) });
-        self.sphere.palm = hands.iter().find(|h| h.id == self.sphere.follow.place.id).map(|h| self.sphere.facing(h)).or(self.sphere.palm);
+        self.sphere.turn(hands, dt);
         self.sphere.see(found, self.sphere.under(hands, space), now, HOLD, gap, dt);
         let found = self.thunder.pick(hands, space, |h, kept| pointing_down(h, kept) && (kept || posing(h)));
         let found = found.filter(|_| single(Power::Thunder, self.thunder.on)).map(|h| space.place(h));
@@ -892,6 +916,32 @@ mod tests {
         // But it does not start there.
         let mut p = Powers::default();
         assert!(run(&mut p, 0.0, 45, &[wrong]).sprites.is_empty());
+    }
+
+    #[test]
+    fn a_palm_misread_out_of_a_blur_is_not_believed_but_a_real_turn_is() {
+        let palm = |turned: f32| {
+            let mut hand = flat(500.0);
+            // Round the line its fingers point along, toward the camera.
+            let (s, c) = turned.sin_cos();
+            for w in &mut hand.world {
+                (w.x, w.y) = (c * w.x - s * w.y, s * w.x + c * w.y);
+            }
+            hand
+        };
+        // Turned over in `frames` frames, then held so for `held` more.
+        let after = |frames: usize, held: usize| {
+            let mut p = Powers::default();
+            run(&mut p, 0.0, 30, &[palm(0.0)]);
+            for i in 0..frames + held {
+                run(&mut p, 1.0 + i as f64 / 30.0, 1, &[palm(PI * ((i + 1) as f32 / frames as f32).min(1.0))]);
+            }
+            p.status().going[Power::Sphere as usize]
+        };
+        assert!(after(3, 30), "no hand turns over in a tenth of a second");
+        assert!(!after(9, 15), "turned over in 0.3 s");
+        assert!(!after(20, 15), "turned over slowly");
+        assert!(!after(3, 105), "read as turned over for so long, it is");
     }
 
     #[test]
