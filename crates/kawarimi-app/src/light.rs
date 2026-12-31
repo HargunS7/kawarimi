@@ -4,7 +4,7 @@
 
 use kawarimi_vision::PersonMask;
 
-use crate::effects::{ORB_THUNDER, ORB_WAVE, SPRITE_BEAM, SPRITE_BOLT, SPRITE_ORB, Sprite};
+use crate::effects::{GLOW_BLUE, ORB_THUNDER, ORB_WAVE, SPRITE_BEAM, SPRITE_BOLT, SPRITE_GLINT, SPRITE_HEART, SPRITE_HOLLOW, SPRITE_LAPSE, SPRITE_MANDALA, SPRITE_ORB, SPRITE_SPIRIT, Sprite};
 
 /// The most lights in one frame; the strongest are kept.
 pub const LIGHTS: usize = 4;
@@ -49,8 +49,21 @@ fn of(s: &Sprite) -> Option<Light> {
         let age = s.extra[0];
         let k = (age / 0.12).clamp(0.0, 1.0) * ((1.0 - age) / 0.34).clamp(0.0, 1.0);
         (times([0.35, 0.95, 1.9], k), 1.5, 0.55 * k)
+    } else if s.kind == SPRITE_LAPSE {
+        // In a dark room, so stronger than most.
+        (if s.extra[0] > 0.5 { [4.6, 0.4, 0.25] } else { [0.3, 1.5, 4.8] }, s.size * 3.4, 0.0)
+    } else if s.kind == SPRITE_HOLLOW {
+        (times([3.4, 0.7, 6.0], 1.0 - s.extra[1]), (s.size * 3.2).min(2.0), 0.0)
+    } else if s.kind == SPRITE_SPIRIT {
+        ([0.4, 1.7, 3.6], s.size * 3.6, 0.0)
+    } else if s.kind == SPRITE_GLINT && s.extra[0] <= GLOW_BLUE && s.size > 0.1 {
+        ([0.5, 0.5, 1.0], s.size * 2.0, 0.0)
     } else if s.kind == SPRITE_BOLT {
         (times([0.8, 0.9, 1.6], s.extra[1].clamp(0.0, 1.0)), s.size * 1.5, 0.12)
+    } else if s.kind == SPRITE_MANDALA {
+        (times([1.3, 0.55, 0.1], s.extra[0]), s.size * 1.9, 0.1)
+    } else if s.kind == SPRITE_HEART {
+        (times([0.9, 0.16, 0.4], s.extra[0]), s.size * 3.0, 0.03 * s.extra[0])
     } else {
         return None;
     };

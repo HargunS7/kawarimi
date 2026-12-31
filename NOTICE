@@ -37,6 +37,9 @@ Machine-learning models (models/)
     https://github.com/hukenovs/hagrid/blob/master/license/en_us.pdf.
     Modified: resized, and copies turned, shrunk, darkened and blurred. No
     photo is included in Kawarimi.
+  The hand sign classifier (crates/kawarimi-vision/src/sign_weights.rs) was
+    trained by tools/train_signs.py in the same way on photos of HaGRIDv2, by
+    the same authors and under the same licence. No photo is included.
 
 
 Fonts and icons (assets/)
@@ -50,6 +53,9 @@ Fonts and icons (assets/)
     Icons from Phosphor, Copyright (c) 2023 Phosphor Icons,
     https://phosphoricons.com. MIT License (licenses/Phosphor-LICENSE.txt).
     Modified: drawn into one white picture.
+
+  moves.png
+    Kawarimi's own drawings of its effects, made by tools/make_previews.py.
 
 
 Test images (crates/kawarimi-vision/tests/data/*.jpg)

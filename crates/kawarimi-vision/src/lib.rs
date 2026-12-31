@@ -22,6 +22,8 @@ pub mod segmentation;
 mod shape;
 mod shape_weights;
 pub mod sides;
+mod sign;
+mod sign_weights;
 pub mod taught;
 pub mod warp;
 
@@ -35,6 +37,7 @@ pub use model::{Accelerator, ModelPaths};
 pub use rect::RotatedRect;
 pub use segmentation::{MaskModel, MaskSmoother, PersonMask, PersonSegmenter};
 pub use sides::Sides;
+pub use sign::Sign;
 pub use taught::{Look, Shape, Taught};
 
 /// Errors from loading or running a model.

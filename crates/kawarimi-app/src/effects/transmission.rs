@@ -156,7 +156,7 @@ impl Transition for Transmission {
                 })
             })
             .collect();
-        let sweep = Sweep { progress: progress(t), edge: Edge::Blink, origin: [0.0; 2], seed: 0 };
+        let sweep = Sweep { progress: progress(t), edge: Edge::Blink, origin: [0.0; 2], reach: 1.0, seed: 0 };
         Scene { sweep: Some(sweep), sprites, ..Scene::default() }
     }
 }

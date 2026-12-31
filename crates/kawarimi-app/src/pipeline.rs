@@ -769,6 +769,9 @@ fn output_thread(
         scene.fingers = drawn.fingers;
         scene.aura = drawn.aura;
         scene.flash = scene.flash.max(drawn.flash);
+        if drawn.view != Default::default() {
+            scene.view = drawn.view;
+        }
         let status = powers.status();
         if status.going != lock(&shared.powers).going {
             let going: Vec<&str> = Power::ALL.into_iter().zip(status.going).filter(|&(_, on)| on).map(|(p, _)| p.name()).collect();

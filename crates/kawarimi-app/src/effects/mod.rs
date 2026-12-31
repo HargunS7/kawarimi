@@ -6,13 +6,22 @@
 //! drawn over the picture.
 
 mod burn;
+mod cleave;
 mod crows;
+mod decay;
+mod glitch;
 mod lightning;
 pub mod noise;
 mod petals;
+mod portal;
 mod rift;
+mod shadow;
+mod shatter;
 mod smoke;
+mod step;
 mod transmission;
+mod void;
+mod water;
 
 use kawarimi_vision::{FaceDetection, PersonMask};
 
@@ -42,7 +51,8 @@ pub struct Sprite {
     /// how far it has cleared and how much darker it is, both 0..1; for a
     /// bird, how hard it beats its wings (0 gliding, 1 full beats) and how
     /// far it leans into a turn, in radians; for an ember, how hot it is,
-    /// 0..1; for a bolt, how far down it has come and how bright it is.
+    /// 0..1, or one of the `GLOW_` colours; for a bolt, how far down it has
+    /// come and how bright it is.
     pub extra: [f32; 2],
 }
 
@@ -63,8 +73,47 @@ pub const SPRITE_BEAM: f32 = 8.0;
 /// A thin upright speed line; `extra` is its half length, in half-widths of
 /// its quad, and its colour.
 pub const SPRITE_STREAK: f32 = 9.0;
-/// A crackling arc along the sprite's length.
+/// A crackling arc along the sprite's length: blue, or violet at `extra[0]` 1.
 pub const SPRITE_ARC: f32 = 10.0;
+/// A flake of the person: `extra` is where on them it came from, whose colour
+/// it has, and `phase` how far that has gone to ash, 0..1. This and the next
+/// two are pieces of the picture, which cover what is behind them.
+pub const SPRITE_DUST: f32 = 11.0;
+/// A piece of the broken mirror: `extra` is its cell in the lattice of
+/// effects/shatter.rs, `seed` which half of it, and `phase` how far it has
+/// tumbled, in radians.
+pub const SPRITE_SHARD: f32 = 12.0;
+/// A drop of water, falling the way it points.
+pub const SPRITE_DROP: f32 = 13.0;
+/// A spark flying the way it points; `extra` is its heat, as an ember's, and
+/// how many times longer than wide it is.
+pub const SPRITE_SPARK: f32 = 14.0;
+/// A glossy heart; `phase` is where it is in its beat, in radians, and
+/// `extra` how much light it throws about it, and 1 for only its outline.
+pub const SPRITE_HEART: f32 = 15.0;
+/// A round shield of burning lines: `extra` is how far it is drawn, 0..1, and
+/// how far it is tipped away the way it points; `phase` the time, in seconds.
+pub const SPRITE_MANDALA: f32 = 16.0;
+/// Hollow Purple's sphere; `extra` is how fast it comes and how far it has
+/// worn away, both 0..1, and `phase` the time, in seconds, here and below.
+pub const SPRITE_HOLLOW: f32 = 17.0;
+/// What goes into it: Blue, or Red at `extra[0]` 1.
+pub const SPRITE_LAPSE: f32 = 18.0;
+/// A star-shaped glint, in the `GLOW_` colour `extra[0]`.
+pub const SPRITE_GLINT: f32 = 19.0;
+/// A ring blown out along the way the sprite points, in the `GLOW_` colour
+/// `extra[0]`; `extra[1]` is how round it looks, 0 edge on.
+pub const SPRITE_RING: f32 = 20.0;
+/// A ball of spirit energy flying the way it points; `extra[0]` is how long
+/// its tail is, 0..1.
+pub const SPRITE_SPIRIT: f32 = 21.0;
+
+/// Colours of embers and sparks that glow without being hot.
+pub const GLOW_BLUE: f32 = -1.0;
+pub const GLOW_VIOLET: f32 = -2.0;
+pub const GLOW_RED: f32 = -3.0;
+pub const GLOW_ROSE: f32 = -4.0;
+pub const GLOW_GOLD: f32 = -5.0;
 
 /// Colours of an energy ball.
 pub const ORB_SPHERE: f32 = 0.0;
@@ -85,6 +134,23 @@ pub enum Edge {
     Rift = 4,
     /// All of it at once, half way.
     Cut = 5,
+    /// From here on, see shaders/moves.wgsl. A sphere of space opens on the
+    /// picture and closes on the background.
+    Void = 6,
+    /// The person turns to shadow and sinks.
+    Shadow = 7,
+    /// The person falls apart along cuts.
+    Cleave = 8,
+    /// The person is off to the side, leaving images behind.
+    Step = 9,
+    /// The picture cracks, and falls at half way.
+    Shatter = 10,
+    /// The person turns to water and falls.
+    Water = 11,
+    /// A ring opens on the background and grows.
+    Portal = 12,
+    /// The person comes apart in blocks.
+    Glitch = 13,
 }
 
 /// The whole camera picture turning into the background, not only where the
@@ -94,8 +160,11 @@ pub struct Sweep {
     /// 0 is all camera, 1 all background.
     pub progress: f32,
     pub edge: Edge,
-    /// The point a rift closes on, in height units.
+    /// The point a rift closes on, or where another edge has its middle, in
+    /// height units.
     pub origin: [f32; 2],
+    /// How far edges that open from the origin have to go, in height units.
+    pub reach: f32,
     pub seed: u32,
 }
 
@@ -150,6 +219,27 @@ pub struct Scene {
     pub vignette: f32,
     /// How strong the flames round the person are, 0..1.
     pub aura: f32,
+    pub view: View,
+}
+
+/// Somewhere the picture bends, as round something very heavy.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bend {
+    pub at: [f32; 2],
+    /// How far round it, in height units.
+    pub reach: f32,
+    /// Above 0 the picture is drawn in, below 0 pushed out.
+    pub pull: f32,
+}
+
+/// What a power or an effect does to the picture itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct View {
+    pub bends: [Bend; 2],
+    /// How dark the room goes, 0..1.
+    pub gloom: f32,
+    /// How far the picture is knocked aside, in height units.
+    pub jolt: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,11 +251,37 @@ pub enum Kind {
     Burn,
     Lightning,
     Rift,
+    Void,
+    Shadow,
+    Cleave,
+    Decay,
+    Step,
+    Shatter,
+    Water,
+    Portal,
+    Glitch,
 }
 
 impl Kind {
     /// Recordings keep an effect as its place here: add new ones at the end.
-    pub const ALL: [Kind; 7] = [Kind::Crows, Kind::Smoke, Kind::Sweep, Kind::Petals, Kind::Burn, Kind::Lightning, Kind::Rift];
+    pub const ALL: [Kind; 16] = [
+        Kind::Crows,
+        Kind::Smoke,
+        Kind::Sweep,
+        Kind::Petals,
+        Kind::Burn,
+        Kind::Lightning,
+        Kind::Rift,
+        Kind::Void,
+        Kind::Shadow,
+        Kind::Cleave,
+        Kind::Decay,
+        Kind::Step,
+        Kind::Shatter,
+        Kind::Water,
+        Kind::Portal,
+        Kind::Glitch,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -176,6 +292,15 @@ impl Kind {
             Kind::Burn => "Ember Burn",
             Kind::Lightning => "Flying Thunder God",
             Kind::Rift => "Kamui",
+            Kind::Void => "Infinite Void",
+            Kind::Shadow => "Shadow Exchange",
+            Kind::Cleave => "Cleave",
+            Kind::Decay => "Decay",
+            Kind::Step => "Flash Step",
+            Kind::Shatter => "Kyoka Suigetsu",
+            Kind::Water => "Hydrification",
+            Kind::Portal => "Portal",
+            Kind::Glitch => "Glitch",
         }
     }
 
@@ -189,6 +314,15 @@ impl Kind {
             Kind::Burn => "burn",
             Kind::Lightning => "lightning",
             Kind::Rift => "rift",
+            Kind::Void => "void",
+            Kind::Shadow => "shadow",
+            Kind::Cleave => "cleave",
+            Kind::Decay => "decay",
+            Kind::Step => "step",
+            Kind::Shatter => "shatter",
+            Kind::Water => "water",
+            Kind::Portal => "portal",
+            Kind::Glitch => "glitch",
         }
     }
 
@@ -255,6 +389,15 @@ fn start(kind: Kind, moment: &Moment<'_>, seed: u32) -> Box<dyn Transition> {
         Kind::Burn => Box::new(burn::EmberBurn::new(moment, seed)),
         Kind::Lightning => Box::new(lightning::LightningFlash::new(moment, seed)),
         Kind::Rift => Box::new(rift::SpiralRift::new(moment, seed)),
+        Kind::Void => Box::new(void::InfiniteVoid::new(moment, seed)),
+        Kind::Shadow => Box::new(shadow::ShadowSink::new(moment, seed)),
+        Kind::Cleave => Box::new(cleave::Cleave::new(moment, seed)),
+        Kind::Decay => Box::new(decay::Decay::new(moment, seed)),
+        Kind::Step => Box::new(step::FlashStep::new(moment, seed)),
+        Kind::Shatter => Box::new(shatter::MirrorShatter::new(moment, seed)),
+        Kind::Water => Box::new(water::Hydrify::new(moment, seed)),
+        Kind::Portal => Box::new(portal::SparkPortal::new(moment, seed)),
+        Kind::Glitch => Box::new(glitch::Glitch::new(moment, seed)),
     }
 }
 
@@ -379,6 +522,11 @@ fn gone() -> Scene {
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// How far `origin` is from the picture's farthest corner.
+fn corner(origin: [f32; 2], aspect: f32) -> f32 {
+    origin[0].max(aspect - origin[0]).hypot(origin[1].max(1.0 - origin[1]))
 }
 
 fn normalize([x, y]: [f32; 2]) -> [f32; 2] {

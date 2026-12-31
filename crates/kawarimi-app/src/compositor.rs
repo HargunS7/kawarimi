@@ -58,10 +58,12 @@ struct Params {
     aura: f32,
     /// How many of `bones` there are.
     fingers: f32,
-    pad: f32,
+    gloom: f32,
     edge_color: [f32; 4],
     glow_color: [f32; 4],
     aura_color: [f32; 4],
+    bends: [[f32; 4]; 2],
+    jolt: [f32; 4],
     /// For each light, where it is and how far it reaches, then its colour.
     lights: [[f32; 4]; 2 * LIGHTS],
     bones: [Bone; FINGERS],
@@ -393,7 +395,7 @@ impl Compositor {
         let common = include_str!("shaders/common.wgsl");
         let picture = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("composite"),
-            source: wgpu::ShaderSource::Wgsl([common, include_str!("shaders/noise.wgsl"), include_str!("shaders/composite.wgsl")].concat().into()),
+            source: wgpu::ShaderSource::Wgsl([common, include_str!("shaders/noise.wgsl"), include_str!("shaders/composite.wgsl"), include_str!("shaders/moves.wgsl")].concat().into()),
         });
         let sprite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprites"),
@@ -715,6 +717,9 @@ impl Compositor {
             aura_color: AURA_COLOR,
             photo: if self.photo { 1.0 } else { 0.0 },
             whole: scene.whole,
+            gloom: scene.view.gloom,
+            bends: scene.view.bends.map(|b| [b.at[0], b.at[1], b.reach, b.pull]),
+            jolt: [scene.view.jolt[0], scene.view.jolt[1], 2.0 * scene.view.jolt[0].abs().max(scene.view.jolt[1].abs()), 0.0],
             ..Default::default()
         };
         for (i, l) in crate::light::lights(&scene.sprites, params.aura, mask, params.aspect).into_iter().enumerate() {
@@ -729,6 +734,7 @@ impl Compositor {
             params.sweep = s.edge as u32 as f32;
             params.swept = s.progress;
             params.origin = s.origin;
+            params.reach = s.reach;
             params.seed = s.seed;
         }
         if let Some(d) = &scene.dissolve {

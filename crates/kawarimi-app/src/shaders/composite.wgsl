@@ -1,5 +1,5 @@
 // The background plate and the output picture. Needs common.wgsl and
-// noise.wgsl before it.
+// noise.wgsl before it, and moves.wgsl after it.
 //
 // The plate remembers what is behind the person: each frame, the camera is
 // blended into it where no one is. It stores premultiplied colour with how
@@ -393,10 +393,13 @@ fn swept_at(uv: vec2<f32>, camera: vec3<f32>) -> vec3<f32> {
         // Darker towards the edge as it closes.
         return camera_at(source_uv) * (1.0 - 0.55 * k * inside * inside);
     }
-    if k < 0.5 {
-        return camera;
+    if params.sweep < 5.5 {
+        if k < 0.5 {
+            return camera;
+        }
+        return behind_at(uv, camera);
     }
-    return behind_at(uv, camera);
+    return moved_at(uv, camera, q, k);
 }
 
 // What the glowing things light: surfaces take their colour, the person, who
@@ -425,9 +428,35 @@ struct FsOut {
     @location(1) light: vec4<f32>,
 };
 
+// Where in the picture a point of the screen shows: elsewhere where the
+// picture bends round something, or is jolted.
+fn seen_at(uv: vec2<f32>) -> vec2<f32> {
+    if params.jolt.z <= 0.0 && params.bends[0].z <= 0.0 && params.bends[1].z <= 0.0 {
+        return uv;
+    }
+    let wide = vec2<f32>(params.aspect, 1.0);
+    var q = ((uv - 0.5) * (1.0 - params.jolt.z) + 0.5) * wide + params.jolt.xy;
+    let from_q = q;
+    for (var i = 0; i < 2; i++) {
+        let bend = params.bends[i];
+        if bend.z <= 0.0 {
+            continue;
+        }
+        let d = from_q - bend.xy;
+        let r = length(d) / bend.z;
+        let k = bend.w * exp(-r * r * 2.2);
+        let c = cos(0.9 * k);
+        let s = sin(0.9 * k);
+        q += vec2<f32>(c * d.x - s * d.y, s * d.x + c * d.y) * (1.0 + k) - d;
+    }
+    // Past an edge it comes back in.
+    let at = q / wide;
+    return 1.0 - abs(1.0 - abs(at));
+}
+
 @fragment
 fn fs_composite(in: VsOut) -> FsOut {
-    let uv = in.uv;
+    let uv = seen_at(in.uv);
     let camera = textureSampleLevel(camera_tex, linear_sampler, uv, 0.0).rgb;
     let person = mask_at(uv);
     var color = camera;
@@ -453,8 +482,10 @@ fn fs_composite(in: VsOut) -> FsOut {
     } else if params.aura > 0.0 {
         color = aura_over(uv, camera);
     }
-    color = lit(color, uv, person);
-    let from_centre = length((uv - 0.5) * vec2<f32>(params.aspect, 1.0)) / (0.5 * length(vec2<f32>(params.aspect, 1.0)));
+    // Dark, and cold with it.
+    color *= mix(vec3<f32>(1.0), vec3<f32>(0.012, 0.01, 0.026), params.gloom);
+    color = lit(color, in.uv, person);
+    let from_centre = length((in.uv - 0.5) * vec2<f32>(params.aspect, 1.0)) / (0.5 * length(vec2<f32>(params.aspect, 1.0)));
     color *= 1.0 - params.vignette * smoothstep(0.45, 1.05, from_centre);
     color = mix(color, vec3<f32>(0.93, 0.96, 1.0), params.flash);
 

@@ -19,6 +19,7 @@ use eframe::egui::{
 };
 
 use crate::effects::{Kind, Stage};
+use crate::guide;
 use crate::photo::GIVE_UP;
 use crate::pipeline::{PhotoAsk, PhotoStatus};
 use crate::powers::{self, Power};
@@ -69,14 +70,31 @@ impl Palette {
 }
 
 /// Keys that start or reverse each effect, in `Kind::ALL` order.
-const KEYS: [Key; Kind::ALL.len()] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+const KEYS: [Key; Kind::ALL.len()] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::A,
+    Key::S,
+    Key::D,
+    Key::F,
+    Key::G,
+    Key::H,
+    Key::J,
+    Key::K,
+];
 /// Keys that show each hand power, in `Power::ALL` order.
-const POWER_KEYS: [Key; 4] = [Key::Q, Key::W, Key::E, Key::R];
+const POWER_KEYS: [Key; Power::ALL.len()] = [Key::Q, Key::W, Key::E, Key::R, Key::T, Key::Y, Key::U, Key::I];
 /// The key that takes the background photo.
 const PHOTO_KEY: Key = Key::B;
 
 /// The window while compact, and the smallest it is otherwise.
-pub const COMPACT: Vec2 = vec2(360.0, 254.0);
+pub const COMPACT: Vec2 = vec2(360.0, 280.0);
 pub const SMALLEST: Vec2 = vec2(760.0, 520.0);
 
 const READY_HINT: &str = "Ready. Calls see the picture unmirrored.";
@@ -117,6 +135,8 @@ pub struct Art {
     pub mark: TextureId,
     /// Every [`Icon`], white, in a grid.
     pub icons: TextureId,
+    /// A picture of each effect and then of each power, in a grid.
+    pub moves: TextureId,
 }
 
 /// What the user has set in the window.
@@ -263,13 +283,14 @@ fn load(ctx: &egui::Context, name: &str, png: &[u8]) -> TextureHandle {
 }
 
 /// The window's pictures, loaded. The handles have to be kept.
-pub fn art(ctx: &egui::Context) -> (Art, [TextureHandle; 3]) {
+pub fn art(ctx: &egui::Context) -> (Art, [TextureHandle; 4]) {
     let handles = [
         load(ctx, "logo", include_bytes!("../../../assets/icon.png")),
         load(ctx, "mark", include_bytes!("../../../assets/icon-small.png")),
         load(ctx, "icons", include_bytes!("../../../assets/icons.png")),
+        load(ctx, "moves", include_bytes!("../../../assets/moves.png")),
     ];
-    (Art { logo: handles[0].id(), mark: handles[1].id(), icons: handles[2].id() }, handles)
+    (Art { logo: handles[0].id(), mark: handles[1].id(), icons: handles[2].id(), moves: handles[3].id() }, handles)
 }
 
 /// The icons, in their order in `assets/icons.png`, 8 to a row.
@@ -298,9 +319,26 @@ pub enum Icon {
     Compact,
     Full,
     Busy,
+    Infinity,
+    Ghost,
+    Sword,
+    Wind,
+    Sneaker,
+    Diamonds,
+    Waves,
+    Portal,
+    Circuit,
+    Atom,
+    Crosshair,
+    Seal,
+    Heart,
 }
 
-const ICON_GRID: Vec2 = vec2(8.0, 3.0);
+const ICON_GRID: Vec2 = vec2(8.0, 5.0);
+/// The pictures in `assets/moves.png`, from `tools/make_previews.py`: how many
+/// across and down, and how wide each is for its height.
+const MOVE_GRID: [usize; 2] = [6, 4];
+const MOVE_SHAPE: f32 = 16.0 / 9.0;
 
 fn paint_icon(ui: &Ui, art: Art, icon: Icon, centre: Pos2, size: f32, color: Color32) {
     let i = icon as u32;
@@ -319,6 +357,15 @@ fn icon_of(kind: Kind) -> Icon {
         Kind::Burn => Icon::Fire,
         Kind::Lightning => Icon::Lightning,
         Kind::Rift => Icon::Spiral,
+        Kind::Void => Icon::Infinity,
+        Kind::Shadow => Icon::Ghost,
+        Kind::Cleave => Icon::Sword,
+        Kind::Decay => Icon::Wind,
+        Kind::Step => Icon::Sneaker,
+        Kind::Shatter => Icon::Diamonds,
+        Kind::Water => Icon::Waves,
+        Kind::Portal => Icon::Portal,
+        Kind::Glitch => Icon::Circuit,
     }
 }
 
@@ -328,6 +375,10 @@ fn power_icon(power: Power) -> Icon {
         Power::Thunder => Icon::Star,
         Power::Wave => Icon::Meteor,
         Power::Aura => Icon::Sun,
+        Power::Purple => Icon::Atom,
+        Power::Gun => Icon::Crosshair,
+        Power::Shield => Icon::Seal,
+        Power::Hearts => Icon::Heart,
     }
 }
 
@@ -350,6 +401,15 @@ fn effect_line(kind: Kind) -> &'static str {
         Kind::Burn => "Burn away like paper",
         Kind::Lightning => "Gone in one flash",
         Kind::Rift => "Twist into your own eye",
+        Kind::Void => "Space swallows the room, and you",
+        Kind::Shadow => "Your shadow takes you into the floor",
+        Kind::Cleave => "Fall apart along unseen cuts",
+        Kind::Decay => "Crumble to dust on the wind",
+        Kind::Step => "Leave only afterimages",
+        Kind::Shatter => "They were looking at a mirror",
+        Kind::Water => "Turn to water and fall",
+        Kind::Portal => "A ring of sparks takes you",
+        Kind::Glitch => "Drop out like a bad signal",
     }
 }
 
@@ -420,15 +480,21 @@ struct Places {
     sheet: Rect,
     /// How far open the sheet is, 0..1.
     open: f32,
+    /// Whether the dock's names go beside their icons, not below them.
+    beside: bool,
 }
+
+/// The width from which every name fits beside its icon.
+const ROOMY: f32 = 1480.0;
 
 impl Places {
     fn new(window: Rect, open: f32) -> Self {
         let class = Class::of(window.size());
         let (w, h) = (window.width(), window.height());
         let sheet_w = class.pick(344.0, 318.0, 318.0);
-        let shut_dock: f32 = class.pick(136.0, 118.0, 52.0);
-        let dock_h = shut_dock + (class.pick(136.0, 62.0, 52.0) - shut_dock) * open;
+        let roomy = class == Class::Large && w >= ROOMY;
+        let shut_dock: f32 = if roomy { 136.0 } else { class.pick(176.0, 163.0, 78.0) };
+        let dock_h = shut_dock + (class.pick(176.0, 84.0, 78.0) - shut_dock) * open;
         let dock_top = window.bottom() - dock_h;
         let dock = Rect::from_min_max(pos2(window.left(), dock_top), pos2(window.right() - sheet_w * open, window.bottom()));
         // Edge to edge, running under the dock; centred above it in a tall window.
@@ -444,7 +510,7 @@ impl Places {
         let beside = Rect::from_min_size(pos2(window.left() + margin, window.top() + (dock_top - window.top() - beside_h) / 2.0 + 4.0), vec2(beside_w, beside_h));
         let picture = Rect::from_min_max(full.min.lerp(beside.min, open), full.max.lerp(beside.max, open));
         let sheet = Rect::from_min_size(pos2(window.right() - sheet_w * open, window.top()), vec2(sheet_w, h));
-        Places { class, window, picture, dock, sheet, open }
+        Places { class, window, picture, dock, sheet, open, beside: roomy && open == 0.0 }
     }
 
     /// The part of the picture the dock leaves in view.
@@ -841,8 +907,7 @@ fn under(ui: &mut Ui, places: &Places, view: &View, options: &mut Options, out: 
         return;
     }
     let above = pos2(places.picture.center().x, rect.top() - class.pick(10.0, 8.0, 5.0));
-    if view.powers.charge > 0.0 {
-        let text = if view.powers.charge > 0.25 { "Push toward the camera" } else { "Gathering\u{2026}" };
+    if let Some(text) = view.powers.next {
         label(ui.painter(), above, Align2::CENTER_BOTTOM, words(text, class.pick(18.0, 18.0, 14.0), 700.0, CYAN), over());
         return;
     }
@@ -890,6 +955,25 @@ struct Tile<'a> {
     off: bool,
     /// How far its sign has been held.
     held: Option<f32>,
+    /// Which picture in [`Art::moves`] is of it.
+    picture: usize,
+    /// Its hand sign, if it can be started by one now.
+    sign: Option<Sign>,
+}
+
+#[derive(Clone, Copy)]
+enum Sign {
+    Effect(Kind),
+    Power(Power),
+}
+
+impl Sign {
+    fn steps(self) -> Vec<guide::Step> {
+        match self {
+            Sign::Effect(kind) => guide::effect(kind),
+            Sign::Power(power) => guide::power(power),
+        }
+    }
 }
 
 /// How the dock's tiles are drawn at this size.
@@ -899,7 +983,47 @@ struct TileLook {
     icon: f32,
     /// The size of names, or 0 for none.
     name: f32,
+    /// Names go beside the chip, not below it.
+    beside: bool,
+    /// Where notes on the moves end: above them all, to hide none.
+    notes: f32,
 }
+
+impl TileLook {
+    fn of(places: &Places) -> Self {
+        let (chip, corner, icon, name) = match (places.class, places.open > 0.0) {
+            (Class::Large, _) if places.beside => (vec2(45.0, 40.0), 12.0, 25.0, 13.5),
+            (Class::Large, _) => (vec2(44.0, 34.0), 11.0, 23.0, 12.5),
+            (Class::Small, false) => (vec2(40.0, 33.0), 11.0, 22.0, 11.5),
+            (Class::Small, true) => (vec2(32.0, 31.0), 9.0, 19.0, 0.0),
+            (Class::Compact, _) => (vec2(26.0, 28.0), 8.0, 18.0, 0.0),
+        };
+        Self { chip, corner, icon, name, beside: places.beside, notes: places.dock.top() - 8.0 }
+    }
+
+    /// The least width a name takes in at most two lines, each `wide`.
+    fn least(&self, name: &str, wide: impl Fn(&[&str]) -> f32) -> f32 {
+        if self.name == 0.0 {
+            return 0.0;
+        }
+        let words: Vec<&str> = name.split(' ').collect();
+        let text = (1..words.len()).map(|at| wide(&words[..at]).max(wide(&words[at..]))).reduce(f32::min).unwrap_or_else(|| wide(&words));
+        if self.beside { self.chip.x + BESIDE + text + 5.0 } else { text }
+    }
+
+    /// How high a tile is, and the gap below it.
+    fn row(&self) -> (f32, f32) {
+        let names = if self.name == 0.0 || self.beside { 0.0 } else { 3.0 + 2.0 * self.name * 1.08 };
+        (self.chip.y + names, if self.beside { 9.0 } else { 5.0 })
+    }
+}
+
+/// The gap between a chip and the name beside it.
+const BESIDE: f32 = 6.0;
+
+/// The dock's rows, and how many of the moves and of the powers are in each.
+const ROWS: usize = 2;
+const COLUMNS: [usize; 2] = [Kind::ALL.len().div_ceil(ROWS), Power::ALL.len().div_ceil(ROWS)];
 
 impl Tile<'_> {
     fn name(&self) -> String {
@@ -911,7 +1035,8 @@ impl Tile<'_> {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, self.free, format!("{}. {}. Key {}", self.name, self.how, self.key)));
         let over_it = self.free && (response.hovered() || response.has_focus());
         let fade = if self.free || self.running { 1.0 } else { 0.36 };
-        let chip = Rect::from_min_size(pos2(rect.center().x - look.chip.x / 2.0, rect.top()), look.chip);
+        let left = if look.beside { rect.left() } else { rect.center().x - look.chip.x / 2.0 };
+        let chip = Rect::from_min_size(pos2(left, rect.top()), look.chip);
         let fill = match (self.running, gone) {
             (true, true) => Color32::WHITE,
             (true, false) => self.color,
@@ -935,42 +1060,90 @@ impl Tile<'_> {
         if self.chosen && !self.running {
             p.rect_stroke(chip, look.corner, Stroke::new(2.5, self.bright), StrokeKind::Inside);
         }
-        paint_icon(ui, art, self.icon, chip.center(), look.icon, ink.gamma_multiply(fade));
+        let nudge = if look.beside { vec2(-4.0, 1.5) } else { Vec2::ZERO };
+        paint_icon(ui, art, self.icon, chip.center() + nudge, look.icon, ink.gamma_multiply(fade));
         if look.name > 0.0 {
             let p = ui.painter();
-            let key = p.layout_job(words(self.key, look.name - 2.0, 700.0, pal.soft.gamma_multiply(fade)));
-            p.galley(pos2(chip.right() + 4.0, chip.top() + 1.0), key, pal.soft);
             let mut job = job(&self.name(), look.name, 600.0, narrow_face(), TEXT.gamma_multiply(fade));
             job.sections[0].format.line_height = Some(look.name * 1.08);
-            let name = wrapped(p, job, rect.width(), true);
-            p.galley(pos2(rect.center().x, chip.bottom() + 5.0), name, TEXT);
+            if look.beside {
+                // The key sits in the corner of the chip.
+                let ink = if self.running { ink } else { pal.soft };
+                write(p, chip.right_top() + vec2(-5.0, 8.5), Align2::RIGHT_CENTER, words(self.key, 10.5, 700.0, ink.gamma_multiply(fade)));
+                let name = wrapped(p, job, rect.right() - chip.right() - BESIDE, false);
+                p.galley(pos2(chip.right() + BESIDE, chip.center().y - name.size().y / 2.0), name, TEXT);
+            } else {
+                let key = p.layout_job(words(self.key, look.name - 2.0, 700.0, pal.soft.gamma_multiply(fade)));
+                p.galley(pos2(chip.right() + 3.0, chip.top()), key, pal.soft);
+                let name = wrapped(p, job, rect.width(), true);
+                p.galley(pos2(rect.center().x, chip.bottom() + 3.0), name, TEXT);
+            }
         }
         if response.hovered() || response.has_focus() {
-            self.tip(ui, chip);
+            self.tip(ui, pos2(chip.center().x, look.notes), art);
         }
         response.on_hover_cursor(if self.free { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default })
     }
 
-    /// A light note above the tile: the move, its key and how to do it.
-    fn tip(&self, ui: &Ui, chip: Rect) {
-        let p = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("move tip")));
-        let name = p.layout_job(words(self.name, 15.0, 700.0, GRAPHITE));
-        let key = p.layout_job(words(self.key, 13.0, 700.0, rgb(92, 96, 108)));
-        let how = p.layout_job(words(self.how, 14.0, 500.0, GRAPHITE));
-        let top_w = name.size().x + 8.0 + key.size().x;
-        let size = vec2(top_w.max(how.size().x) + 24.0, name.size().y + how.size().y + 16.0);
+    /// A light note, its foot in the middle there: what the move looks like, its name and
+    /// key, how to do it, and its hand sign. Only the words where there is no
+    /// room, or while it is going, so as not to cover it.
+    fn tip(&self, ui: &Ui, foot: Pos2, art: Art) {
         let window = ui.ctx().content_rect();
-        let x = (chip.center().x - size.x / 2.0).clamp(window.left() + 6.0, (window.right() - size.x - 6.0).max(window.left() + 6.0));
-        let rect = Rect::from_min_size(pos2(x, chip.top() - size.y - 10.0), size);
-        p.add(Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(85) }.as_shape(rect, 10.0));
-        p.rect_filled(rect, 10.0, TEXT);
-        let at = rect.min + vec2(12.0, 7.0);
-        let (name_w, name_h) = (name.size().x, name.size().y);
-        p.galley(at, name, GRAPHITE);
-        p.galley(at + vec2(name_w + 8.0, 1.0), key, GRAPHITE);
-        p.galley(at + vec2(0.0, name_h), how, GRAPHITE);
+        let full = Class::of(window.size()) != Class::Compact && !self.running;
+        let soft = rgb(92, 96, 108);
+        let p = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("move tip")));
+        let name = p.layout_job(words(self.name, if full { 17.0 } else { 15.0 }, 700.0, GRAPHITE));
+        let key = p.layout_job(words(self.key, 13.0, 700.0, soft));
+        let how = p.layout_job(words(self.how, 14.0, 500.0, GRAPHITE));
+        let steps = self.sign.filter(|_| full).map(Sign::steps).unwrap_or_default();
+
+        const EDGE: f32 = 6.0;
+        const PAD: f32 = 12.0;
+        let cap = vec2(key.size().x + 12.0, 18.0);
+        let mut size = vec2((name.size().x + 8.0 + cap.x).max(how.size().x) + 2.0 * PAD, name.size().y + how.size().y + 16.0);
+        let mut picture = Vec2::ZERO;
+        if full {
+            size.x = size.x.max(252.0);
+            picture = vec2(size.x - 2.0 * EDGE, (size.x - 2.0 * EDGE) / MOVE_SHAPE);
+            size.y += EDGE + picture.y;
+        }
+        const SIGN: f32 = 78.0;
+        if !steps.is_empty() {
+            size.y += SIGN + EDGE;
+        }
+        let x = (foot.x - size.x / 2.0).clamp(window.left() + 6.0, (window.right() - size.x - 6.0).max(window.left() + 6.0));
+        let rect = Rect::from_min_size(pos2(x, foot.y - size.y), size);
+        let round = if full { 13.0 } else { 10.0 };
+        p.add(Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(85) }.as_shape(rect, round));
+        p.rect_filled(rect, round, TEXT);
+        let mut y = rect.top();
+        if full {
+            let [across, down] = MOVE_GRID;
+            let cell = vec2(1.0 / across as f32, 1.0 / down as f32);
+            let uv = Rect::from_min_size(pos2((self.picture % across) as f32 * cell.x, (self.picture / across) as f32 * cell.y), cell);
+            // A hair in from its edges, where the next picture would show.
+            let at = Rect::from_min_size(rect.min + Vec2::splat(EDGE), picture);
+            p.add(egui::epaint::RectShape::filled(at, 8.0, Color32::WHITE).with_texture(art.moves, uv.shrink(0.001)));
+            y = at.bottom();
+        }
+        let (name_h, how_h) = (name.size().y, how.size().y);
+        let line = pos2(rect.left() + PAD, y + 7.0);
+        let at = Rect::from_min_size(pos2(rect.right() - PAD - cap.x, line.y + (name_h - cap.y) / 2.0), cap);
+        p.rect_filled(at, 5.0, PAPER);
+        p.galley(at.center() - key.size() / 2.0, key, soft);
+        p.galley(line, name, GRAPHITE);
+        p.galley(line + vec2(0.0, name_h), how, GRAPHITE);
+        if !steps.is_empty() {
+            let at = Rect::from_min_size(pos2(rect.left() + EDGE, line.y + name_h + how_h + 9.0), vec2(size.x - 2.0 * EDGE, SIGN));
+            p.rect_filled(at, 8.0, PAPER);
+            guide::draw(&p, &steps, at.shrink2(vec2(10.0, 8.0)), guide::Ink { hand: GRAPHITE, paper: PAPER, mark: self.color });
+        }
     }
 }
+
+/// Behind the drawings and keys on a light note.
+const PAPER: Color32 = rgb(226, 229, 235);
 
 /// The tiles of one kind, each with what a click on it asks for.
 type Tiles<'a> = Vec<(Tile<'a>, Ask)>;
@@ -987,7 +1160,8 @@ fn tiles<'a>(view: &'a View, options: &Options) -> (Tiles<'a>, Tiles<'a>) {
     let moves = Kind::ALL
         .into_iter()
         .zip(KEYS)
-        .map(|(kind, key)| {
+        .zip(0..)
+        .map(|((kind, key), i)| {
             let running = current == Some(kind);
             let how = match sign_for(kind).filter(|_| options.signs.on) {
                 _ if running && gone => "Click to come back",
@@ -1006,6 +1180,8 @@ fn tiles<'a>(view: &'a View, options: &Options) -> (Tiles<'a>, Tiles<'a>) {
                 free: camera && (!busy || running),
                 off: false,
                 held: view.sign.filter(|s| s.0 == kind).map(|s| s.1),
+                picture: i,
+                sign: (options.signs.on && sign_for(kind).is_some()).then_some(Sign::Effect(kind)),
             };
             (tile, Ask::Effect(kind))
         })
@@ -1028,6 +1204,8 @@ fn tiles<'a>(view: &'a View, options: &Options) -> (Tiles<'a>, Tiles<'a>) {
                 free: camera && !off && current.is_none(),
                 off,
                 held: view.powers.arming.filter(|a| a.0 == power).map(|a| a.1),
+                picture: Kind::ALL.len() + i,
+                sign: (!off).then_some(Sign::Power(power)),
             };
             (tile, Ask::Power(power))
         })
@@ -1050,7 +1228,7 @@ fn shared(room: f32, least: &[f32]) -> Vec<f32> {
     }
 }
 
-/// The dock: every move in one row, or the lesson while there is one.
+/// The dock: every move in two rows, or the lesson while there is one.
 fn dock(ui: &mut Ui, places: &Places, pal: Palette, view: &View, options: &mut Options, out: &mut Out) {
     let class = places.class;
     let rect = places.dock;
@@ -1064,34 +1242,24 @@ fn dock(ui: &mut Ui, places: &Places, pal: Palette, view: &View, options: &mut O
     let bare = class == Class::Compact || (class == Class::Small && settings);
     let pad = class.pick(vec2(16.0, 12.0), vec2(10.0, 9.0), vec2(9.0, 9.0));
     let inner = Rect::from_min_max(rect.min + pad, pos2(rect.right() - pad.x, rect.bottom()));
-    let look = match (class, settings) {
-        (Class::Large, _) => TileLook { chip: vec2(52.0, 46.0), corner: 15.0, icon: 27.0, name: 14.0 },
-        (Class::Small, false) => TileLook { chip: vec2(44.0, 38.0), corner: 12.0, icon: 23.0, name: 12.5 },
-        (Class::Small, true) => TileLook { chip: vec2(33.0, 38.0), corner: 9.0, icon: 19.0, name: 0.0 },
-        (Class::Compact, _) => TileLook { chip: vec2(28.0, 34.0), corner: 9.0, icon: 19.0, name: 0.0 },
-    };
+    let look = TileLook::of(places);
     let (moves, powers) = tiles(view, options);
     let between = class.pick(25.0, 13.0, 9.0);
     // All equal where there is room. A name takes at most two lines, so a
     // column is at least as wide as that needs, and the others share the rest.
     let wide = |words: &[&str]| ui.painter().layout_job(job(&words.join(" "), look.name, 600.0, narrow_face(), TEXT)).size().x + 2.0;
-    let least: Vec<f32> = moves
-        .iter()
-        .chain(&powers)
-        .map(|(tile, _)| {
-            if look.name == 0.0 {
-                return 0.0;
-            }
-            let name = tile.name();
-            let words: Vec<&str> = name.split(' ').collect();
-            (1..words.len()).map(|at| wide(&words[..at]).max(wide(&words[at..]))).reduce(f32::min).unwrap_or_else(|| wide(&words))
-        })
-        .collect();
+    let mut least = vec![0.0f32; COLUMNS[0] + COLUMNS[1]];
+    for (tiles, from, columns) in [(&moves, 0, COLUMNS[0]), (&powers, COLUMNS[0], COLUMNS[1])] {
+        for (i, (tile, _)) in tiles.iter().enumerate() {
+            let column = &mut least[from + i % columns];
+            *column = column.max(look.least(&tile.name(), wide));
+        }
+    }
     let widths = shared(inner.width() - between, &least);
-    let first: f32 = widths[..moves.len()].iter().sum();
+    let first: f32 = widths[..COLUMNS[0]].iter().sum();
 
     // The headings.
-    let head = if bare { 0.0 } else { class.pick(26.0, 23.0, 0.0) };
+    let head = if bare { 0.0 } else { class.pick(26.0, 22.0, 0.0) };
     let second = inner.left() + first + between;
     if !bare {
         let (size, small) = (class.pick(15.0, 14.0, 13.0), class.pick(14.0, 13.0, 12.0));
@@ -1101,10 +1269,10 @@ fn dock(ui: &mut Ui, places: &Places, pal: Palette, view: &View, options: &mut O
         let hand = write(p, pos2(second + 4.0, y), Align2::LEFT_CENTER, words("Hand powers", size, 700.0, TEXT));
         if !settings {
             let clip = p.with_clip_rect(Rect::from_min_max(inner.min, pos2(second - between, inner.bottom())));
-            write(&clip, pos2(vanish.right() + 9.0, y), Align2::LEFT_CENTER, words("Click, press the key, or make the sign", small, 500.0, pal.soft));
+            write(&clip, pos2(vanish.right() + 9.0, y), Align2::LEFT_CENTER, words("Click one, or press its key", small, 500.0, pal.soft));
             let at = pos2(hand.right() + 9.0, y);
             if options.powers.on.iter().all(|&on| on) {
-                let line = if class == Class::Large { "They follow your hands. Click to preview" } else { "They follow your hands." };
+                let line = if class == Class::Large { "Point at one to see its hand sign" } else { "Point to see the sign" };
                 write(&p.with_clip_rect(inner), at, Align2::LEFT_CENTER, words(line, small, 500.0, pal.soft));
             } else {
                 // A way to the settings, where they are turned back on.
@@ -1123,19 +1291,20 @@ fn dock(ui: &mut Ui, places: &Places, pal: Palette, view: &View, options: &mut O
         }
     }
 
-    // The tiles, in key order.
-    let top = if bare { inner.top() + (rect.height() - 2.0 * pad.y - look.chip.y).max(0.0) / 2.0 } else { inner.top() + head };
+    // The tiles, in key order along each row.
+    let (high, gap) = look.row();
+    let all = ROWS as f32 * (high + gap) - gap;
+    let top = if bare { inner.top() + (rect.height() - 2.0 * pad.y - all).max(0.0) / 2.0 } else { inner.top() + head };
     let gone = matches!(view.stage, Stage::Gone(_));
-    let mut x = inner.left();
-    let count = moves.len();
-    for (i, ((tile, ask), width)) in moves.into_iter().chain(powers).zip(widths).enumerate() {
-        if i == count {
-            x += between;
-        }
-        let cell = Rect::from_min_max(pos2(x, top), pos2(x + width, rect.bottom() - 4.0));
-        x += width;
-        if tile.show(ui, cell, &look, pal, gone, view.art).clicked() {
-            out.asks.push(ask);
+    let lefts: Vec<f32> = widths.iter().scan(inner.left(), |x, w| Some(std::mem::replace(x, *x + w))).collect();
+    for (tiles, from, columns, shift) in [(moves, 0, COLUMNS[0], 0.0), (powers, COLUMNS[0], COLUMNS[1], between)] {
+        for (i, (tile, ask)) in tiles.into_iter().enumerate() {
+            let column = from + i % columns;
+            let at = pos2(lefts[column] + shift, top + (i / columns) as f32 * (high + gap));
+            let cell = Rect::from_min_size(at, vec2(widths[column], high));
+            if tile.show(ui, cell, &look, pal, gone, view.art).clicked() {
+                out.asks.push(ask);
+            }
         }
     }
     // The line between the two kinds.
@@ -1306,14 +1475,44 @@ fn switch(ui: &mut Ui, on: &mut bool, text: &str) {
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, text));
     let p = ui.painter();
     p.galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    knob(ui, rect, response, *on);
+}
+
+/// The switch at the end of a row, and the row's own response.
+fn knob(ui: &Ui, rect: Rect, response: Response, on: bool) {
+    let p = ui.painter();
     let track = Rect::from_min_size(pos2(rect.right() - 36.0, rect.center().y - 10.5), vec2(36.0, 21.0));
-    let t = ui.ctx().animate_bool_with_time(response.id, *on, 0.12);
+    let t = ui.ctx().animate_bool_with_time(response.id, on, 0.12);
     p.rect_filled(track, 10.5, OFF_SWITCH.lerp_to_gamma(RED, t));
     p.circle_filled(pos2(track.left() + 10.5 + 15.0 * t, track.center().y), 7.5, Color32::WHITE);
     if response.has_focus() {
         p.rect_stroke(track, 10.5, Stroke::new(2.0, CYAN), StrokeKind::Outside);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
+}
+
+/// A power's switch: its icon as in the dock, its name, and its gesture.
+fn power_switch(ui: &mut Ui, on: &mut bool, power: Power, art: Art) {
+    const CHIP: f32 = 34.0;
+    let width = ui.available_width();
+    let name = ui.painter().layout_job(words(power.name(), 15.0, 600.0, TEXT));
+    let how = wrapped(ui.painter(), words(power.how(), 13.0, 500.0, MUTED), width - CHIP - 10.0 - 44.0, false);
+    let high = name.size().y + how.size().y;
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, high.max(CHIP) + 4.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, format!("{}. {}", power.name(), power.how())));
+    let chip = Rect::from_center_size(pos2(rect.left() + CHIP / 2.0, rect.center().y), Vec2::splat(CHIP));
+    let p = ui.painter();
+    p.rect_filled(chip, 10.0, if *on { BLUE } else { PLAIN });
+    let at = pos2(chip.right() + 10.0, rect.center().y - high / 2.0);
+    let below = at + vec2(0.0, name.size().y);
+    p.galley(at, name, TEXT);
+    p.galley(below, how, MUTED);
+    paint_icon(ui, art, power_icon(power), chip.center(), 21.0, if *on { Color32::WHITE } else { MUTED });
+    knob(ui, rect, response, *on);
 }
 
 /// A part of the sheet: a line, a name and what it is for.
@@ -1382,7 +1581,7 @@ fn sheet(ui: &mut Ui, places: &Places, view: &View, options: &mut Options, out: 
 
             section(ui, "Hand powers", "Which gestures can start one");
             for (on, power) in options.powers.on.iter_mut().zip(Power::ALL) {
-                switch(ui, on, &format!("{}: {}", power.name(), power.how().to_lowercase()));
+                power_switch(ui, on, power, view.art);
             }
 
             section(ui, "Tracking", "Check what the camera sees of your hands");
@@ -1561,27 +1760,42 @@ pub fn sheet_of_states(device: &eframe::wgpu::Device, queue: &eframe::wgpu::Queu
     let format = wgpu::TextureFormat::Bgra8Unorm;
     const LARGE: (u32, u32) = (1280, 800);
     const SMALL: (u32, u32) = (760, 520);
-    let states: [(&str, (u32, u32)); 18] = [
-        ("start", LARGE),
-        ("first", LARGE),
-        ("first-calls", LARGE),
-        ("ready", LARGE),
-        ("sign", LARGE),
-        ("gone", LARGE),
-        ("photo", LARGE),
-        ("charge", LARGE),
-        ("calls", LARGE),
-        ("settings", LARGE),
-        ("teach", LARGE),
-        ("learned", LARGE),
-        ("lost", SMALL),
-        ("small", SMALL),
-        ("small-gone", SMALL),
-        ("small-settings", SMALL),
-        ("compact", (360, 254)),
-        ("compact-gone", (360, 254)),
+    let states: [(&str, (u32, u32), Option<Key>); 32] = [
+        ("start", LARGE, None),
+        ("first", LARGE, None),
+        ("first-calls", LARGE, None),
+        ("ready", LARGE, None),
+        ("sign", LARGE, None),
+        ("gone", LARGE, None),
+        ("photo", LARGE, None),
+        ("charge", LARGE, None),
+        ("calls", LARGE, None),
+        ("settings", LARGE, None),
+        ("teach", LARGE, None),
+        ("learned", LARGE, None),
+        ("lost", SMALL, None),
+        ("small", SMALL, None),
+        ("small-gone", SMALL, None),
+        ("small-settings", SMALL, None),
+        ("compact", (360, 254), None),
+        ("compact-gone", (360, 254), None),
+        // The note over a move, by its key.
+        ("prompt", SMALL, None),
+        ("tip-rasengan", LARGE, Some(Key::Q)),
+        ("tip-chidori", LARGE, Some(Key::W)),
+        ("tip-wave", LARGE, Some(Key::E)),
+        ("tip-aura", LARGE, Some(Key::R)),
+        ("tip-purple", LARGE, Some(Key::T)),
+        ("tip-gun", LARGE, Some(Key::Y)),
+        ("tip-shield", LARGE, Some(Key::U)),
+        ("tip-hearts", LARGE, Some(Key::I)),
+        ("tip-crows", LARGE, Some(Key::Num1)),
+        ("tip-sweep", LARGE, Some(Key::Num3)),
+        ("small-tip", SMALL, Some(Key::T)),
+        ("compact-tip", (360, 254), Some(Key::Y)),
+        ("wide", (1720, 960), Some(Key::A)),
     ];
-    for (name, (w, h)) in states {
+    for (name, (w, h), at) in states {
         let ctx = egui::Context::default();
         style(&ctx);
         let (art, _handles) = art(&ctx);
@@ -1610,7 +1824,12 @@ pub fn sheet_of_states(device: &eframe::wgpu::Device, queue: &eframe::wgpu::Queu
             "charge" => {
                 view.powers.going[2] = true;
                 view.powers.charge = 0.7;
+                view.powers.next = Some("Push toward the camera");
                 options.powers.on[1] = false;
+            }
+            "prompt" => {
+                view.powers.going[4] = true;
+                view.powers.next = Some("Bring your hands together");
             }
             "calls" => options.calls_open = true,
             "settings" | "small-settings" => options.settings = true,
@@ -1625,8 +1844,9 @@ pub fn sheet_of_states(device: &eframe::wgpu::Device, queue: &eframe::wgpu::Queu
         let scale = 2.0;
         let mut meshes = Vec::new();
         // A few times, as panels settle on their sizes in the first.
-        for _ in 0..3 {
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))), ..Default::default() };
+        for _ in 0..4 {
+            let over = at.and_then(|key| ctx.read_response(Id::unique(("tile", key.name())))).map(|tile| egui::Event::PointerMoved(tile.rect.center()));
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))), events: over.into_iter().collect(), ..Default::default() };
             ctx.set_pixels_per_point(scale);
             let full = ctx.run_ui(input, |ui| { window(ui, &view, &mut options); });
             for (id, deltas) in &full.textures_delta.set {
@@ -1711,10 +1931,10 @@ mod tests {
         }
     }
 
-    /// Clicks along the dock's row of icons ask for every move, in key order.
+    /// Clicks along the dock's rows of icons ask for every move, in key order.
     #[test]
     fn the_dock_is_in_key_order_at_every_size() {
-        for size in [vec2(1280.0, 800.0), SMALLEST, COMPACT] {
+        for size in [vec2(1920.0, 1080.0), vec2(ROOMY, 900.0), vec2(ROOMY - 1.0, 900.0), vec2(1280.0, 800.0), vec2(1120.0, 700.0), SMALLEST, COMPACT] {
             let ctx = egui::Context::default();
             style(&ctx);
             let view = plain(Some(TextureId::default()), Art::default());
@@ -1727,23 +1947,56 @@ mod tests {
                 asks
             };
             run(Vec::new());
-            let y = size.y - if size.x < 600.0 { 26.0 } else if size.x < 1100.0 { 66.0 } else { 74.0 };
+            let places = Places::new(Rect::from_min_size(Pos2::ZERO, size), 0.0);
+            let (high, gap) = TileLook::of(&places).row();
             let mut found: Vec<Ask> = Vec::new();
-            let mut x = 2.0;
-            while x < size.x {
-                let at = pos2(x, y);
-                let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-                run(vec![egui::Event::PointerMoved(at)]);
-                run(vec![button(true)]);
-                for ask in run(vec![button(false)]) {
-                    if found.last() != Some(&ask) {
-                        found.push(ask);
+            for row in (0..ROWS).rev() {
+                let y = size.y - if size.x < 600.0 { 24.0 } else { 40.0 } - row as f32 * (high + gap);
+                let mut x = 2.0;
+                while x < size.x {
+                    let at = pos2(x, y);
+                    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    run(vec![egui::Event::PointerMoved(at)]);
+                    run(vec![button(true)]);
+                    for ask in run(vec![button(false)]) {
+                        if found.last() != Some(&ask) {
+                            found.push(ask);
+                        }
                     }
+                    x += 9.0;
                 }
-                x += 9.0;
             }
-            let all: Vec<Ask> = Kind::ALL.into_iter().map(Ask::Effect).chain(Power::ALL.into_iter().map(Ask::Power)).collect();
-            assert_eq!(found, all, "at {size:?}");
+            let row = |r: usize| Kind::ALL.into_iter().skip(r * COLUMNS[0]).take(COLUMNS[0]).map(Ask::Effect).chain(Power::ALL.into_iter().skip(r * COLUMNS[1]).take(COLUMNS[1]).map(Ask::Power));
+            assert_eq!(found, row(0).chain(row(1)).collect::<Vec<_>>(), "at {size:?}");
+        }
+    }
+
+    /// The note on a move is all in the window, and none of the moves is
+    /// under it.
+    #[test]
+    fn a_note_hides_no_move() {
+        for size in [vec2(1920.0, 1080.0), vec2(1280.0, 800.0), SMALLEST, COMPACT] {
+            for key in KEYS {
+                let ctx = egui::Context::default();
+                style(&ctx);
+                let view = plain(Some(TextureId::default()), Art::default());
+                let mut options = Options { tip_done: true, calls_tip_done: true, ..Options::default() };
+                let mut run = |events: Vec<egui::Event>| {
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+                    ctx.run_ui(input, |ui| drop(window(ui, &view, &mut options))).shapes
+                };
+                run(Vec::new());
+                let tile = ctx.read_response(Id::unique(("tile", key.name()))).expect("it is there").rect;
+                let before = run(Vec::new()).len();
+                let shapes = run(vec![egui::Event::PointerMoved(tile.center())]);
+                assert!(shapes.len() > before, "no note for {key:?} at {size:?}");
+                let note = shapes.iter().filter_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.fill == TEXT && r.rect.width() > 100.0 => Some(r.rect),
+                    _ => None,
+                }).next_back().expect("a light note");
+                let dock = Places::new(Rect::from_min_size(Pos2::ZERO, size), 0.0).dock;
+                assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(note) && note.bottom() <= dock.top(), "{key:?} at {size:?}: {note:?}");
+            }
         }
     }
 
@@ -1757,7 +2010,7 @@ mod tests {
     fn choices_are_kept() {
         let mut o = Options { mirror: false, chosen: Kind::Rift, tip_done: true, calls_tip_done: true, compact: true, ..Options::default() };
         o.signs.hold = 1.2;
-        o.powers.on = [true, false, true, false];
+        o.powers.on = [true, false, true, false, true, true, false, true];
         assert_eq!(Options::load(&o.save()), o);
         assert_eq!(Options::load("nonsense"), Options::default());
     }

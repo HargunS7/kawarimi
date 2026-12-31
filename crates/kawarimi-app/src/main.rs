@@ -27,6 +27,7 @@ mod backdrop;
 mod photo;
 mod effects;
 mod fill;
+mod guide;
 mod hands_replay;
 mod install;
 mod light;

@@ -9,7 +9,7 @@ use crate::hands::{Finger, Hand, joint};
 use crate::taught::Shape;
 use crate::shape_weights::{FIST_FLOOR, HIDDEN, HIDDEN_BIAS, MEAN, OUT, OUT_BIAS, SPREAD};
 
-fn apart(a: &Landmark, b: &Landmark) -> f32 {
+pub(crate) fn apart(a: &Landmark, b: &Landmark) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 

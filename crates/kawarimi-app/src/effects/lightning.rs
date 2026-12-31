@@ -111,7 +111,7 @@ impl Transition for LightningFlash {
                 ..Sprite::default()
             });
         }
-        Scene { sweep: Some(Sweep { progress, edge: Edge::Cut, origin: self.target, seed: 0 }), flash: flash(u), sprites, ..Scene::default() }
+        Scene { sweep: Some(Sweep { progress, edge: Edge::Cut, origin: self.target, reach: 1.0, seed: 0 }), flash: flash(u), sprites, ..Scene::default() }
     }
 }
 

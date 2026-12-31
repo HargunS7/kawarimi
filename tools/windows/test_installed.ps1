@@ -5,7 +5,8 @@
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force shots | Out-Null
 
-$setup = Get-ChildItem target\windows\Kawarimi-*-setup.exe | Select-Object -First 1
+# The newest: a folder built in before also holds older versions.
+$setup = Get-ChildItem target\windows\Kawarimi-*-setup.exe | Sort-Object LastWriteTime | Select-Object -Last 1
 $install = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=shots\install.log' -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "the installer failed with $($install.ExitCode)" }
 $app = "$env:ProgramFiles\Kawarimi"

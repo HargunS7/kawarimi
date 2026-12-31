@@ -394,25 +394,31 @@ fn mask_hand(mask: &mut PersonMask, hand: &Hand) {
 
 /// Each hand power as made-up hands start it, over the made-up person, and the
 /// glint of concentrating for Instant Transmission.
-fn powers_sheets(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &Path) -> std::io::Result<()> {
+fn powers_sheets(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &Path, only: &str) -> std::io::Result<()> {
     let aspect = WIDTH as f32 / HEIGHT as f32;
-    for power in Power::ALL {
+    let word = |power: Power| power.name().to_lowercase().replace(' ', "-");
+    for power in Power::ALL.into_iter().filter(|&p| only.is_empty() || only == word(p)) {
         let mut compositor = Compositor::new(device, queue, WIDTH, HEIGHT);
         let mut powers = Powers::default();
-        let only = crate::powers::Settings { on: Power::ALL.map(|p| p == power) };
-        let moments: [u64; 8] = if power == Power::Wave { [12, 24, 40, 55, 61, 66, 78, 92] } else { [14, 18, 24, 30, 45, 62, 80, 99] };
+        let settings = crate::powers::Settings { on: Power::ALL.map(|p| p == power) };
+        let moments: [u64; 8] = match power {
+            Power::Wave => [12, 24, 40, 55, 61, 66, 78, 92],
+            Power::Purple => [26, 48, 56, 66, 72, 90, 106, 128],
+            Power::Gun => [22, 40, 50, 52, 55, 60, 110, 115],
+            _ => [14, 18, 24, 30, 45, 62, 80, 99],
+        };
         let mut pictures = Vec::new();
         for seq in 0..=moments[7] {
             let time = seq as f64 / FPS;
             let mut frame = picture(room, Some(640.0), time, seq, &steady, 0.0);
-            let hands = if time < 3.2 { crate::powers::demo_hands(power, time, (WIDTH, HEIGHT)) } else { Vec::new() };
+            let hands = if time < crate::powers::demo_time(power) { crate::powers::demo_hands(power, time, (WIDTH, HEIGHT)) } else { Vec::new() };
             let mut mask = rough_mask(Some(640.0), seq);
             for hand in &hands {
                 paint_hand(&mut frame, hand);
                 mask_hand(&mut mask, hand);
             }
-            let drawn = powers.update(&hands, Some(&mask), time, only, (WIDTH, HEIGHT), aspect, false);
-            let scene = Scene { sprites: drawn.sprites, fingers: drawn.fingers, aura: drawn.aura, flash: drawn.flash, ..Scene::default() };
+            let drawn = powers.update(&hands, Some(&mask), time, settings, (WIDTH, HEIGHT), aspect, false);
+            let scene = Scene { sprites: drawn.sprites, fingers: drawn.fingers, aura: drawn.aura, flash: drawn.flash, view: drawn.view, ..Scene::default() };
             compositor.render(&frame, Some(&mask), true, Look { time: time as f32, ..Default::default() }, &scene, true);
             compositor.read_program(|bgra, stride| {
                 if moments.contains(&seq) {
@@ -420,8 +426,7 @@ fn powers_sheets(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, dir: &
                 }
             });
         }
-        let word = power.name().to_lowercase().replace(' ', "-");
-        std::fs::write(dir.join(format!("power-{word}.bmp")), contact(&pictures))?;
+        std::fs::write(dir.join(format!("power-{}.bmp", word(power))), contact(&pictures))?;
     }
     // The ball in a hand curled round it, held in eight ways.
     let mut pictures = Vec::new();
@@ -793,8 +798,10 @@ pub fn run(dir: &Path, models: &Path, room: Option<&Path>, kind: Kind, only: &[S
     if wanted("sprites") {
         sprite_sheet(&device, &queue, dir);
     }
-    if wanted("powers") {
-        powers_sheets(&device, &queue, &room, dir)?;
+    // All of them, or one, as in "power-hollow-purple".
+    let one = only.iter().find_map(|o| o.strip_prefix("power-"));
+    if wanted("powers") || one.is_some() {
+        powers_sheets(&device, &queue, &room, dir, one.unwrap_or(""))?;
     }
     for (scene, lead_in) in [("seen", 20), ("unseen", 0)] {
         if wanted(scene) {

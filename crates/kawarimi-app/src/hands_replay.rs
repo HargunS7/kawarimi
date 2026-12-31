@@ -174,7 +174,7 @@ pub fn run(path: &Path, dir: &Path, models: &Path, part: Option<(f64, f64)>) -> 
     let mut drawn: Vec<(Scene, PersonMask, bool)> = Vec::new();
     let mut csv = String::from("frame,time,hand,raw_x,raw_y,smooth_x,smooth_y,shown_x,shown_y,crop,presence,side,model,sure,face_x,face_y,face_z,index,middle,ring,pinky,going,reads,palm,faces,ball_x\n");
     let mut started = String::new();
-    let (mut going, mut found, mut head, mut search) = ([false; 4], Vec::new(), None, 0u32);
+    let (mut going, mut found, mut head, mut search) = ([false; Power::ALL.len()], Vec::new(), None, 0u32);
     let (mut ms, mut first, mut last_seq, mut skipped) = (Vec::new(), None, None, 0);
     while let Some(entry) = reader.next(true)? {
         let frame = &entry.frame;
@@ -225,6 +225,9 @@ pub fn run(path: &Path, dir: &Path, models: &Path, part: Option<(f64, f64)>) -> 
             }
         }
         going = now;
+        if powers.went_off() == Some(frame.time) {
+            writeln!(started, "  {time:6.2} s  goes off")?;
+        }
         let ball = d.sprites.first().map_or(0.0, |s| s.pos[0] * frame.height as f32);
         for s in &here {
             write!(csv, "{},{time:.4},{},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1}", frames.len(), s.id, s.raw[0], s.raw[1], s.smooth[0], s.smooth[1], s.shown[0], s.shown[1], s.size)?;
@@ -235,7 +238,7 @@ pub fn run(path: &Path, dir: &Path, models: &Path, part: Option<(f64, f64)>) -> 
             writeln!(csv, ",{:.2},{:?},{:?},{:.2},{x:.2},{y:.2},{z:.2},{i:.2},{m:.2},{r:.2},{p:.2},{on},{},{:.0},{},{ball:.0}", h.presence, h.handedness, model.iter().find(|m| m.0 == h.id).map_or(h.handedness, |m| m.1), h.handedness_score, crate::powers::reading(h), h.landmarks[0].x.mul_add(-1.0, h.landmarks[9].x).hypot(h.landmarks[9].y - h.landmarks[0].y), faces.len())?;
         }
         frames.push((time, here));
-        let scene = Scene { sprites: d.sprites, fingers: d.fingers, aura: d.aura, flash: d.flash, ..Scene::default() };
+        let scene = Scene { sprites: d.sprites, fingers: d.fingers, aura: d.aura, flash: d.flash, view: d.view, ..Scene::default() };
         drawn.push((scene, mask, now.contains(&true)));
     }
     if frames.is_empty() {

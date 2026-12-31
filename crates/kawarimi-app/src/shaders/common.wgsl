@@ -44,13 +44,20 @@ struct Params {
     aura: f32,
     // How many bones there are in `bones`.
     fingers: f32,
-    pad: f32,
+    // How dark the room goes, 0..1, round what glows in it.
+    gloom: f32,
     // Linear colour the person turns just before dissolving.
     edge_color: vec4<f32>,
     // Linear colour of the line at the front, added on top.
     glow_color: vec4<f32>,
     // Linear colour of the flames round the person.
     aura_color: vec4<f32>,
+    // Where the picture bends, in height units, how far round it, and how
+    // much: above 0 it is drawn in, below 0 pushed out.
+    bends: array<vec4<f32>, 2>,
+    // How far the picture is shifted, in height units, and how much closer it
+    // comes so that its edges stay out of sight.
+    jolt: vec4<f32>,
     // For each light, where it is (height units) and how far it reaches,
     // then its linear colour times its strength, and how much the picture
     // darkens for it (src/light.rs).

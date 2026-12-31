@@ -3,7 +3,7 @@
 //! background. Coming back, it unwinds out of the eye. It follows the eye as
 //! they move.
 
-use super::{Body, Edge, Moment, Rng, SPRITE_EMBER, Scene, Sprite, Sweep, Transition, smoothstep};
+use super::{Body, Edge, Moment, Rng, SPRITE_EMBER, Scene, Sprite, Sweep, Transition, corner, smoothstep};
 
 const CLOSE_TIME: f32 = 0.95;
 /// The spark left where it closed.
@@ -41,8 +41,7 @@ fn eye(moment: &Moment<'_>) -> Option<[f32; 2]> {
 /// is from its farthest corner.
 fn centred([x, y]: [f32; 2], aspect: f32) -> ([f32; 2], f32) {
     let origin = [x.clamp(0.2, aspect - 0.2), y.clamp(0.15, 0.85)];
-    let reach = [[0.0, 0.0], [aspect, 0.0], [0.0, 1.0], [aspect, 1.0]].iter().map(|c: &[f32; 2]| (c[0] - origin[0]).hypot(c[1] - origin[1])).fold(0.0, f32::max);
-    (origin, reach)
+    (origin, corner(origin, aspect))
 }
 
 fn progress(t: f32) -> f32 {
@@ -108,6 +107,6 @@ impl Transition for SpiralRift {
         if glint > 0.0 {
             sprites.push(Sprite { pos: self.origin, size: 0.05 + 0.13 * glint, alpha: glint, kind: SPRITE_EMBER, seed: 0.5, extra: [-1.0, 0.0], ..Sprite::default() });
         }
-        Scene { sweep: Some(Sweep { progress: k, edge: Edge::Rift, origin: self.origin, seed: 0 }), sprites, ..Scene::default() }
+        Scene { sweep: Some(Sweep { progress: k, edge: Edge::Rift, origin: self.origin, reach: self.reach, seed: 0 }), sprites, ..Scene::default() }
     }
 }

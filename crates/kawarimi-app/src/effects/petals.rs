@@ -121,6 +121,6 @@ impl Transition for PetalStorm {
                 })
             })
             .collect();
-        Scene { sweep: Some(Sweep { progress: progress(t), edge: Edge::Gust, origin: [0.0; 2], seed: self.seed }), sprites, ..Scene::default() }
+        Scene { sweep: Some(Sweep { progress: progress(t), edge: Edge::Gust, origin: [0.0; 2], reach: 1.0, seed: self.seed }), sprites, ..Scene::default() }
     }
 }

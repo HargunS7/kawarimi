@@ -50,7 +50,7 @@ pub struct App {
     _responsive: crate::platform::Responsive,
     textures: Vec<TextureId>,
     art: Art,
-    _art: [egui::TextureHandle; 3],
+    _art: [egui::TextureHandle; 4],
     /// The system asks for less movement.
     still: bool,
     /// Whether the window is at its compact size, and the size it had before.
@@ -218,7 +218,7 @@ impl eframe::App for App {
         // Nor do hand signs start anything during a timed test.
         let live = self.timers.trigger_at.is_empty();
         *lock(&shared.sign_settings) = crate::signs::Settings { on: self.options.signs.on && live, ..self.options.signs };
-        *lock(&shared.power_settings) = if live { self.options.powers } else { crate::powers::Settings { on: [false; 4] } };
+        *lock(&shared.power_settings) = if live { self.options.powers } else { crate::powers::Settings { on: [false; crate::powers::Power::ALL.len()] } };
         lock(&shared.look).mask_tint = if self.options.mask { 1.0 } else { 0.0 };
         // Over their own picture while they are gone, else over the preview.
         // While being taught, to show the hand is seen.
