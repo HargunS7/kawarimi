@@ -15,12 +15,15 @@ as apps that record clips with effects.
 For 64-bit Windows 11, or Windows 10 version 1809 or newer.
 
 1. Get the `.exe` from
-   [Kawarimi 1.1.0](https://github.com/HargunS7/kawarimi/releases/tag/v1.1.0)
+   [Kawarimi 1.0.0 for Windows](https://github.com/HargunS7/kawarimi/releases/tag/v1.0.0)
    and open it.
 2. Windows will probably warn you, because the installer is not signed. To go
    on, choose **More info**, then **Run anyway**.
 3. Press **Yes** when Windows asks for permission: the installer adds the
    Kawarimi Camera, which calls use.
+
+This is an older version than the Mac's, with the first seven effects and the
+first four hand powers below. The others have not been tried on Windows yet.
 
 It has been tried on one Windows 11 laptop so far. Hand signs, sound and real
 video calls have not been tested on Windows yet.
@@ -31,7 +34,7 @@ For Macs with Apple silicon (M1 or later), on macOS 13.4 or newer. It has been
 tried on one Mac so far, with macOS 27.
 
 1. Get the `.dmg` from
-   [Kawarimi 1.1.0](https://github.com/HargunS7/kawarimi/releases/tag/v1.1.0),
+   [Kawarimi 1.2.0 for Mac](https://github.com/HargunS7/kawarimi/releases/tag/v1.2.0-mac),
    open it and drag Kawarimi to Applications.
 2. Open Kawarimi from Applications. Apple has checked it, so macOS only asks
    whether you want to open an app from the internet.
@@ -52,11 +55,15 @@ Nothing leaves your computer: every model runs on your own machine.
 
 ## The window
 
-Your camera picture fills it. The moves sit in a row along the bottom, with a
-button for the one you used last above them. Top right shows whether the
+Your camera picture fills it. The moves sit in two rows along the bottom, with
+a button for the one you used last above them. Top right shows whether the
 camera, the room photo and calls are ready, and opens Settings. While others
-cannot see you, the row turns red and a red frame goes round the window. The
+cannot see you, the rows turn red and a red frame goes round the window. The
 compact button shrinks the window to sit beside a call.
+
+Point at a move for a picture of it, how to do it, and a drawing of its hand
+sign. While you hold one that has another step, such as dropping the thumb of
+the Spirit Gun, the window tells you what comes next.
 
 ## Vanishing
 
@@ -72,6 +79,15 @@ effect's key, to come back.
 | 5 | Ember Burn | The picture burns away like paper |
 | 6 | Flying Thunder God | A bolt, one bright flash, and you are gone |
 | 7 | Kamui | The picture twists into your own eye |
+| 8 | Infinite Void | Space swallows the room, and you with it |
+| A | Shadow Exchange | You turn to shadow and sink into the floor |
+| S | Cleave | Unseen cuts cross the picture, and you fall apart along them |
+| D | Decay | You crumble to dust, which the wind takes |
+| F | Flash Step | Gone to the side, with only afterimages left |
+| G | Kyoka Suigetsu | The picture was a mirror, and it breaks |
+| H | Hydrification | You turn to clear water, and fall |
+| J | Portal | A ring of sparks opens, and takes you |
+| K | Glitch | You drop out a block at a time, like a bad signal |
 
 Two also have a hand sign. Hold it for a moment to vanish, let go, and hold it
 again to come back. Settings has a switch for them, and how long to hold.
@@ -106,11 +122,16 @@ one, or press its key to see it without the pose.
 | W | Chidori | One hand pointing down, fingers spread |
 | E | Kamehameha | Hands cupped with wrists together; then push them at the camera |
 | R | Power Aura | Both fists clenched, held apart |
+| T | Hollow Purple | An OK sign with each hand, blue and red, held apart; then bring them together and let it go by itself |
+| Y | Spirit Gun | A finger gun with the thumb up; it grows as you hold it. Drop the thumb or kick the hand up to fire |
+| U | Mystic Shield | Index and little finger up, the others folded |
+| I | Heart Hands | A heart made with both hands |
 
 For a flat hand, keep your right hand on your right and your left on your left:
 Kawarimi goes by that to tell whether the palm is up or down.
 
-The wave ends in a bright blast over the middle of the picture. Settings turns
+Kamehameha and Hollow Purple each end in one bright blast over the middle of
+the picture, Hollow Purple after a moment of darkness. Settings turns
 each pose on or off, and can draw what the camera sees of your hands, which
 helps when a pose will not take. Each hand is then labelled with what it is
 read as: among others a fist, an open palm, the back of a hand, or a flat hand
